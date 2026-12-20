@@ -100,3 +100,5 @@ body.touch .sk { width: 76px; height: 70px; }
 body.touch #skillbar { bottom: 18px; right: 14px; left: auto; transform: none; flex-wrap: wrap; justify-content: flex-end; max-width: 260px; }
 body.touch #tierInfo { display: none; }
 #clock { color: #e8d6b0; font-size: 13px; opacity: .85; }
+/* iOS 사파리: 상위의 user-select:none 때문에 입력칸에 글자가 안 쳐지는 문제 방지 */
+input, textarea { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; touch-action: manipulation; }

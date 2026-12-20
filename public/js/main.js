@@ -111,8 +111,9 @@ const sendAuth = () => {
   app.net.send({ t: authMode, user, pass });
 };
 $('#authGo').onclick = sendAuth;
-$('#authPw').onkeydown = (e) => e.key === 'Enter' && sendAuth();
-$('#authId').onkeydown = (e) => e.key === 'Enter' && $('#authPw').focus();
+// 주의: onkeydown이 false를 돌려주면 키 입력이 취소되므로 반드시 중괄호로 감싼다
+$('#authPw').onkeydown = (e) => { if (e.key === 'Enter') sendAuth(); };
+$('#authId').onkeydown = (e) => { if (e.key === 'Enter') $('#authPw').focus(); };
 
 app.net = connect(onMsg, (st) => {
   if (st === 'open') app.net.send({ t: 'hello' }); // 쿠키가 있으면 서버가 바로 로그인시켜 준다
