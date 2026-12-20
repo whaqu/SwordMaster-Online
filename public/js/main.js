@@ -59,11 +59,16 @@ controls.onPrimary = () => cur()?.onPrimary();
 controls.onKey = (code) => cur()?.onKey(code);
 
 // ── 공용 UI ──
-function toast(msg, cls = '') {
+// 같은 종류(key)의 알림은 새 것으로 바꿔치기하고, 화면에는 최대 3개까지만
+function toast(msg, cls = '', key = msg) {
+  const box = $('#toast');
+  for (const old of box.children) if (old.dataset.key === key) old.remove();
+  while (box.children.length >= 3) box.firstElementChild.remove();
   const t = document.createElement('div');
   t.className = 'toast ' + cls;
+  t.dataset.key = key;
   t.textContent = msg;
-  $('#toast').appendChild(t);
+  box.appendChild(t);
   setTimeout(() => t.remove(), 2600);
 }
 function hint(text) {
@@ -168,7 +173,7 @@ function onMsg(m) {
     case 'enhance': onEnhance(m); break;
     case 'submit':
       app.workshop.playSubmit(m);
-      toast(`상납 +${fmt(m.value)}G`);
+      toast(`상납 +${fmt(m.value)}G`, '', 'submit');
       if (m.clear) toast(`납품 목표 달성! 보상 ${fmt(m.reward)}G`, 'great');
       failToast(m);
       app.busy = false;
@@ -180,7 +185,7 @@ function onMsg(m) {
       break;
     case 'feed': feed(m.text); break;
     case 'toast': toast(m.msg); break;
-    case 'err': toast(m.msg, 'warn'); app.busy = false; flushState(); break;
+    case 'err': toast(m.msg, 'warn', 'err'); app.busy = false; flushState(); break;
     case 'full': stopGame('섬이 가득 찼습니다 (24/24). 잠시 후 다시 접속해 주세요.'); break;
     case 'dup': stopGame('다른 기기에서 같은 아이디로 로그인해서<br>이 기기는 로그아웃되었습니다.'); break;
     case 'stop': stopGame('개발자 도구가 감지되어 게임을 저장하고 중지했습니다.<br>개발자 도구를 닫고 새로고침해 주세요.'); break;
@@ -206,7 +211,7 @@ function failToast(m) {
 async function onEnhance(m) {
   await app.workshop.playEnhance(m);
   const [txt, cls] = OUT[m.outcome];
-  toast(txt, cls);
+  toast(txt, cls, 'enhance');
   if (m.newDex) toast(`도감 등록: ${D.SWORD_BY_ID[m.newDex].name}`, 'great');
   failToast(m);
   app.busy = false;

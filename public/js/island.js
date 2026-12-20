@@ -547,7 +547,7 @@ export function createIsland(renderer, settings, ctx) {
     let target = null;
     if (!sk.heal && !sk.aoe) {
       target = pickTarget(sk.range + 0.8);
-      if (!target) { swingT = 0.25; if (i) ctx.toast('사거리 안에 대상이 없습니다'); return; }
+      if (!target) { swingT = 0.25; if (i) ctx.toast('사거리 안에 대상이 없습니다', '', 'range'); return; }
     }
     cdUntil[i] = now + sk.cd;
     swingT = 0.25;
@@ -751,13 +751,13 @@ export function createIsland(renderer, settings, ctx) {
         }
         if (m.taken) { popup(me.x - Math.sin(me.yaw) * 2, 1.2, me.z - Math.cos(me.yaw) * 2, '-' + m.taken, 'hurt'); hurtFx(); }
         if (m.heal) ctx.toast('체력을 회복했습니다');
-        if (m.gold) ctx.toast(`+${m.gold.toLocaleString('ko-KR')}G`);
+        if (m.gold) ctx.toast(`+${m.gold.toLocaleString('ko-KR')}G`, '', 'gold');
         setHp(m.hp, m.max);
         break;
       case 'hurt':
         setHp(m.hp, m.max);
         hurtFx();
-        ctx.toast(`⚔ ${m.by}의 공격! -${m.dmg}`, 'bad');
+        ctx.toast(`⚔ ${m.by}의 공격! -${m.dmg}`, 'bad', 'hurt');
         break;
       case 'dead':
         Object.assign(me, { x: m.you.x, z: m.you.z, dead: 1.5 });
