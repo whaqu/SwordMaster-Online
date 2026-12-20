@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>SwordMaster Online</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js">
+</head>
+<body>
+  <div id="game"></div>
+
+  <!-- 화면 UI는 최소한만: 골드/설정, 조준점, 안내 문구 -->
+  <div id="topHud" class="hidden">
+    <span>💰 <b id="gold">0</b>G</span>
+    <span>🧪 <b id="potions">0</b></span>
+    <span id="duel" class="duel"></span>
+    <span id="debtBox" class="debt hidden">빚 <b id="debt">0</b>G</span>
+    <span class="spacer"></span>
+    <span id="clock"></span>
+    <button id="btnSettings" class="ghost tiny">설정</button>
+  </div>
+  <div id="cross">+</div>
+  <div id="feed"></div>
+  <div id="hurtFx"></div>
+  <div id="hint" class="hidden"></div>
+  <div id="lockHint" class="hidden">화면을 클릭하면 시작 · WASD 이동 · 마우스 시점 · 클릭 망치질/공격 · E 상호작용</div>
+  <div id="touch" class="hidden">
+    <div id="joy"><div id="joyKnob"></div></div>
+    <button id="btnE" class="hidden">E</button>
+  </div>
+
+  <!-- 섬 전용 HUD -->
+  <div id="hud" class="hidden">
+    <div id="hpBox"><div id="hpFill"></div><span id="hpText"></span></div>
+    <div id="tierInfo"></div>
+    <div id="skillbar"></div>
+  </div>
+
+  <!-- 시작 화면 -->
+  <div id="title">
+    <canvas id="embers"></canvas>
+    <div class="tbox">
+      <div class="crest"><span>⚔</span></div>
+      <h1><span class="t1">SWORDMASTER</span><span class="t2">O N L I N E</span></h1>
+      <p class="tag">검을 벼려라 · 섬에서 증명하라</p>
+      <div class="card" id="authWait">작업실 문을 두드리는 중…</div>
+      <div class="card hidden" id="authCard">
+        <div id="authTabs"><button data-m="login" class="on">로그인</button><button data-m="register">회원가입</button></div>
+        <input id="authId" maxlength="12" placeholder="아이디 (한글·영문·숫자 2~12자)" autocomplete="username">
+        <input id="authPw" type="password" maxlength="64" placeholder="비밀번호 (4자 이상)" autocomplete="current-password">
+        <button id="authGo" class="primary">작업실 열기</button>
+        <div id="authMsg"></div>
+        <small class="note">한 번 로그인하면 이 브라우저에서는 비밀번호 없이 들어옵니다</small>
+      </div>
+    </div>
+    <div class="foot">SwordMaster Online · 초안</div>
+  </div>
+
+  <div id="modal" class="modal"><div class="box"><div id="modalBody"></div><button id="modalClose" class="ghost close">닫기</button></div></div>
+  <div id="stop" class="modal"><div class="box"><h3>게임 중지</h3><p id="stopMsg"></p><button class="primary" onclick="location.reload()">새로고침</button></div></div>
+  <div id="loading" class="hidden">문을 여는 중…</div>
+  <div id="toast"></div>
+  <div id="fps" class="hidden"></div>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
