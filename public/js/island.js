@@ -435,7 +435,7 @@ export function createIsland(renderer, settings, ctx) {
     slots.forEach((s, i) => {
       const st = slotState[i], online = !!s;
       wins.setColorAt(i * 2, C(online ? 0xffc36b : 0x151a22)); wins.setColorAt(i * 2 + 1, C(online ? 0xffc36b : 0x151a22));
-      const txt = online ? `Lv.${s.lv || 1} ${s.name} · +${s.sword.level}` : '';
+      const txt = online ? `Lv.${s.lv || 1} ${s.name} · +${s.sword.lv}` : '';
       if (st.label && (!online || st.name !== txt)) { scene.remove(st.label); disposeObject(st.label); st.label = null; }
       if (online && !st.label) { const p = hp(i, HR, 0, 11.2, 0); st.label = label(txt, i === me.slot ? '#ffd76a' : '#fff', 9); st.label.position.set(p.x, p.y, p.z); scene.add(st.label); }
       Object.assign(st, { online, name: txt, uname: online ? s.name : '', sword: online ? s.sword : null });
@@ -447,7 +447,7 @@ export function createIsland(renderer, settings, ctx) {
   const me = { x: 0, z: 0, yaw: 0, pitch: 0, hp: 100, max: 100, slot: 0, sword: null, dead: 0 };
   let vm = null, vmKey = '', swingT = 0;
   function setViewSword(s) {
-    const key = s.id + ':' + s.level;
+    const key = s.id + ':' + s.lv;
     if (key === vmKey) return;
     vmKey = key;
     if (vm) { camera.remove(vm); disposeObject(vm); }
@@ -469,7 +469,7 @@ export function createIsland(renderer, settings, ctx) {
     const body = new THREE.Mesh(capG, std(col, { roughness: 0.7 })); body.position.y = 0.9; body.castShadow = !B; g.add(body);
     const head = new THREE.Mesh(headG, std(0xe0b090)); head.position.y = 1.75; g.add(head);
     const cape = new THREE.Mesh(capeG, std(col.clone().multiplyScalar(0.5), { side: THREE.DoubleSide })); cape.position.set(0, 1.0, 0.42); cape.rotation.x = 0.1; g.add(cape);
-    const lb = label(`Lv.${p.lv || 1} ${p.name} +${p.sword?.level ?? 0}`, '#fff', 3.4); lb.position.y = 2.55; g.add(lb);
+    const lb = label(`Lv.${p.lv || 1} ${p.name} +${p.sword?.lv ?? 0}`, '#fff', 3.4); lb.position.y = 2.55; g.add(lb);
     const bar = hpBar(1.2); bar.position.y = 2.25; bar.userData.set((p.hp || 1) / (p.max || 1)); g.add(bar);
     const sw = buildSword(p.sword, { balance: B }); sw.scale.setScalar(0.6); sw.position.set(0.5, 0.9, -0.1); sw.rotation.x = -0.6; g.add(sw);
     g.position.set(p.x, hAt(p.x, p.z), p.z); g.rotation.y = p.ry;
@@ -506,21 +506,21 @@ export function createIsland(renderer, settings, ctx) {
 
   // ── HUD ──
   const $ = (s) => document.querySelector(s);
-  let skills = [], cdUntil = [0, 0, 0, 0], potions = 0;
+  let skills = [], cdUntil = [0, 0, 0, 0, 0], potions = 0;
   function buildSkillbar() {
     skills = [D.BASIC, ...D.skillsFor(me.sword)];
-    const keys = ['클릭', '1', '2', '3'];
+    const keys = ['클릭', '1', '2', '3', '4'];
     $('#skillbar').innerHTML = '';
-    for (let i = 0; i < 5; i++) {
-      const sk = i < 4 ? skills[i] : { name: `물약 ${potions}` }, el = document.createElement('div');
-      el.className = 'sk' + (sk ? '' : ' locked') + (i === 4 ? ' pot' : '');
-      el.innerHTML = `<span class="key">${i < 4 ? keys[i] : 'Q'}</span><span class="nm"></span><i class="cd"></i>`;
+    for (let i = 0; i < 6; i++) {
+      const sk = i < 5 ? skills[i] : { name: `물약 ${potions}` }, el = document.createElement('div');
+      el.className = 'sk' + (sk ? '' : ' locked') + (i === 5 ? ' pot' : '');
+      el.innerHTML = `<span class="key">${i < 5 ? keys[i] : 'Q'}</span><span class="nm"></span><i class="cd"></i>`;
       el.querySelector('.nm').textContent = sk ? sk.name : '잠김';
-      el.onpointerdown = (e) => { e.stopPropagation(); if (i < 4) useSkill(i); else drink(); };
+      el.onpointerdown = (e) => { e.stopPropagation(); if (i < 5) useSkill(i); else drink(); };
       $('#skillbar').appendChild(el);
     }
-    const ti = D.tierOf(me.sword.level);
-    $('#tierInfo').textContent = ti < 0 ? '+1 강화부터 스킬이 열립니다' : `${D.TIERS[ti].name} 스킬 (+${D.TIERS[ti].min}~${D.TIERS[ti].max})`;
+    const ti = D.tierOf(me.sword.lv);
+    $('#tierInfo').textContent = `${D.TIERS[ti].name} 스킬 (+${D.TIERS[ti].min}~${D.TIERS[ti].max}) · 구간을 넘으면 스킬이 강해집니다`;
   }
   function setHp(h, max) {
     me.hp = h; me.max = max;
@@ -564,6 +564,7 @@ export function createIsland(renderer, settings, ctx) {
     if (code === 'Digit1') useSkill(1);
     if (code === 'Digit2') useSkill(2);
     if (code === 'Digit3') useSkill(3);
+    if (code === 'Digit4') useSkill(4);
     if (code === 'KeyQ') drink();
     if (code === 'KeyE') interact?.();
   };
@@ -678,7 +679,7 @@ export function createIsland(renderer, settings, ctx) {
     // 진열 검: 가까운 접속 작업실만 생성 (밸런스 모드는 멀어지면 해제)
     for (let i = 0; i < N; i++) {
       const st = slotState[i], p = hp(i, HR, 3.0, 2.2, 5.6), d = Math.hypot(p.x - me.x, p.z - me.z);
-      const key = st.sword ? st.sword.id + ':' + st.sword.level : '';
+      const key = st.sword ? st.sword.id + ':' + st.sword.lv : '';
       if (st.show && (key !== st.showKey || (B && d > 70))) { scene.remove(st.show); disposeObject(st.show); st.show = null; }
       if (!st.show && key && d < (B ? 45 : 80)) {
         st.show = buildSword(st.sword, { balance: B });
@@ -713,7 +714,7 @@ export function createIsland(renderer, settings, ctx) {
 
     const now = performance.now() / 1000;
     document.querySelectorAll('#skillbar .sk').forEach((el, i) => {
-      if (i > 3) return;
+      if (i > 4) return;
       const sk = skills[i], left = sk ? Math.max(0, cdUntil[i] - now) : 0;
       el.querySelector('.cd').style.height = sk && left > 0 ? (100 * left) / sk.cd + '%' : '0';
     });
@@ -770,10 +771,10 @@ export function createIsland(renderer, settings, ctx) {
 
   function setMe(state) {
     me.slot = state.slot;
-    const changed = !me.sword || me.sword.id !== state.sword.id || me.sword.level !== state.sword.level || potions !== state.potions;
-    me.sword = state.sword;
+    const eq = state.eq, changed = !me.sword || me.sword.id !== eq.id || me.sword.lv !== eq.lv || potions !== state.potions;
+    me.sword = eq;
     potions = state.potions;
-    if (changed) { setViewSword(state.sword); if (active) buildSkillbar(); }
+    if (changed) { setViewSword(eq); if (active) buildSkillbar(); }
     setHp(state.hp, state.maxHp);
   }
   function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }

@@ -1,13 +1,19 @@
 // 서버(Worker)와 클라이언트가 함께 쓰는 게임 데이터.
-// 이 파일 하나만 고치면 확률/검/스킬/몬스터가 양쪽에 같이 반영된다.
+// 이 파일 하나만 고치면 확률/검/스킬/몬스터/상점이 양쪽에 같이 반영된다.
 
 export const MAX_LEVEL = 30;
-export const MAX_STRIKES = 3; // 납품 실패 3회 → 빚
-export const SWORDS_PER_ROUND = 5; // 라운드마다 받는 검 수 (남은 검)
-export const START_QUOTA = 5000;
-export const ORB_PRICE = 8000; // 수정구슬: 상인에게 한 번 사면 계속 보유
+export const MAX_STRIKES = 3; // 상납 실패 3회 → 빚
+export const START_QUOTA = 3000;
+export const ORB_PRICE = 8000; // 수정구슬: 한 번 사면 계속 보유
 export const ORB_CHARGES = 6; // 매주 6회 충전 (월요일 0시, 한국시간). 다 쓰면 탁해짐
 export const POTION_PRICE = 300; // 체력 물약 (섬에서 Q)
+export const DAILY_SWORDS = 3; // 게임 하루마다 창문에서 던져 주는 기본검 수
+export const ROOM_CAP = 12; // 방 안에 둘 수 있는 검 최대 수
+export const RACK_SLOTS = 3; // 벽 진열대 칸 수
+export const ALTAR_CAP = 6; // 상납대에 올릴 수 있는 검 수
+export const DIVINE_EVERY = 10; // 망치질 10번마다 신내림
+export const DIVINE_MS = 10000; // 신내림 10초
+export const REAPER_EVERY = 3; // 사신 상인은 게임 시간 3일마다
 // 한국시간 월요일 0시 기준 주 번호
 export const weekId = (now = Date.now()) => Math.floor(((now + 9 * 3600e3) / 86400000 + 3) / 7);
 // 결투 레벨: 포인트가 쌓일수록 오름 (Lv.2 = 10점, Lv.3 = 40점, Lv.4 = 90점 …)
@@ -27,7 +33,7 @@ export function dayLabel(now) {
   const p = dayPhase(now);
   const part = p < 0.2 ? '밤' : p < 0.3 ? '새벽 · 일출' : p < 0.45 ? '아침' : p < 0.6 ? '한낮' : p < 0.7 ? '오후' : p < 0.8 ? '노을' : '밤';
   const g = gameDate(now);
-  return `${g.y}년 ${g.m}월 ${g.d}일 · ${part}`;
+  return `${g.y}년 ${g.m}월 ${g.d}일 · ${part}${isReaperDay(gameDay(now)) ? ' · 사신 상인 방문' : ''}`;
 }
 
 export const WORLD = { islandR: 90, slots: 24, houseR: 124, bridgeIn: 86, bridgeOut: 120 };
@@ -46,127 +52,194 @@ export const ELEMENTS = {
   dark: { name: '어둠', prefix: '심연', color: 0xa070ff },
   light: { name: '빛', prefix: '성광', color: 0xfff0b0 },
 };
+export const GRADES = {
+  common: { name: '일반', color: '#d8d8d8', w: 10 },
+  uncommon: { name: '고급', color: '#8fe08f', w: 5 },
+  rare: { name: '희귀', color: '#7fb8ff', w: 2 },
+  epic: { name: '영웅', color: '#c38bff', w: 0.8 },
+  legend: { name: '전설', color: '#ffb84a', w: 0.25 },
+  mythic: { name: '신화', color: '#ff6a8a', w: 0 }, // 사신 상인 전용
+};
 
-// [id, 이름, 최소강, 최대강, 기본가치, 모양, 속성, 등장가중치]
-// 강화 단계가 바뀔 때 그 단계에 맞는 검으로 "변이"한다 (영상의 낡은 검 → 다듬은 검 → 쓸 만한 철검 …)
+// ── 검 ──
+// 기본검: 매일 창문에서 던져 주는 종류 없는 검. 첫 망치질에 30종 중 하나의 +0 검으로 각성(실패 없음)
+export const BASE_SWORD = { id: 'base', name: '기본검', shape: 'straight', el: 'none', base: 150, grade: 'common' };
+// [id, 이름, 모양, 속성, 기본가치, 등급] — 30종은 각자 독립된 검. 강화해도 종류는 그대로 +0 → +30
 const RAW = [
-  ['s01', '낡은 검', 0, 3, 400, 'straight', 'none', 10],
-  ['s02', '녹슨 단검', 0, 3, 320, 'dagger', 'none', 6],
-  ['s03', '다듬은 검', 2, 6, 550, 'straight', 'none', 10],
-  ['s04', '사냥꾼의 마체테', 2, 6, 600, 'machete', 'wind', 6],
-  ['s05', '쓸 만한 철검', 4, 9, 800, 'straight', 'none', 10],
-  ['s06', '무덤지기의 삽', 5, 9, 700, 'shovel', 'dark', 1.5],
-  ['s07', '무지개 철검', 6, 12, 1400, 'straight', 'light', 1],
-  ['s08', '기사의 장검', 6, 11, 1000, 'long', 'light', 8],
-  ['s09', '불씨 세이버', 6, 11, 1100, 'curved', 'fire', 8],
-  ['s10', '서리 레이피어', 7, 12, 1100, 'rapier', 'ice', 8],
-  ['s11', '벼락 환도', 8, 13, 1200, 'katana', 'bolt', 8],
-  ['s12', '늑대이빨 시미터', 9, 14, 1300, 'curved', 'wind', 8],
-  ['s13', '흑철 대검', 10, 15, 1500, 'great', 'dark', 7],
-  ['s14', '성기사의 검', 11, 16, 1600, 'long', 'light', 7],
-  ['s15', '화염 집행자', 12, 17, 1800, 'great', 'fire', 7],
-  ['s16', '빙하의 송곳', 12, 17, 1800, 'rapier', 'ice', 7],
-  ['s17', '뇌신의 칼날', 13, 18, 2000, 'katana', 'bolt', 7],
-  ['s18', '용왕의 송곳니', 14, 20, 2200, 'fang', 'ice', 3],
-  ['s19', '폭풍 가르개', 15, 20, 2300, 'machete', 'wind', 6],
-  ['s20', '그림자 송곳니', 15, 21, 2400, 'fang', 'dark', 6],
-  ['s21', '태양의 검', 16, 22, 2600, 'long', 'light', 6],
-  ['s22', '지옥불 대검', 17, 23, 2800, 'great', 'fire', 6],
-  ['s23', '영원의 서리', 18, 24, 3000, 'rapier', 'ice', 6],
-  ['s24', '천둥군주의 도', 19, 25, 3200, 'katana', 'bolt', 6],
-  ['s25', '하늘 베는 검', 20, 26, 3400, 'long', 'wind', 5],
-  ['s26', '공허의 송곳니', 21, 27, 3600, 'fang', 'dark', 5],
-  ['s27', '대천사의 대검', 22, 28, 3900, 'great', 'light', 5],
-  ['s28', '검성의 유산', 24, 30, 4500, 'long', 'none', 4],
-  ['s29', '종말의 대검', 26, 30, 5000, 'great', 'dark', 3],
-  ['s30', '창세의 검', 28, 30, 6000, 'long', 'light', 1.5],
+  ['s01', '낡은 검', 'straight', 'none', 400, 'common'],
+  ['s02', '녹슨 단검', 'dagger', 'none', 320, 'common'],
+  ['s03', '다듬은 검', 'straight', 'none', 550, 'common'],
+  ['s04', '사냥꾼의 마체테', 'machete', 'wind', 600, 'common'],
+  ['s05', '쓸 만한 철검', 'straight', 'none', 700, 'common'],
+  ['s06', '무덤지기의 삽', 'shovel', 'dark', 650, 'common'],
+  ['s07', '기사의 장검', 'long', 'light', 900, 'uncommon'],
+  ['s08', '불씨 세이버', 'curved', 'fire', 950, 'uncommon'],
+  ['s09', '서리 레이피어', 'rapier', 'ice', 950, 'uncommon'],
+  ['s10', '벼락 환도', 'katana', 'bolt', 1000, 'uncommon'],
+  ['s11', '늑대이빨 시미터', 'curved', 'wind', 1050, 'uncommon'],
+  ['s12', '흑철 대검', 'great', 'dark', 1150, 'uncommon'],
+  ['s13', '성기사의 검', 'long', 'light', 1600, 'rare'],
+  ['s14', '화염 집행자', 'great', 'fire', 1750, 'rare'],
+  ['s15', '빙하의 송곳', 'rapier', 'ice', 1700, 'rare'],
+  ['s16', '뇌신의 칼날', 'katana', 'bolt', 1850, 'rare'],
+  ['s17', '폭풍 가르개', 'machete', 'wind', 1800, 'rare'],
+  ['s18', '그림자 송곳니', 'fang', 'dark', 1900, 'rare'],
+  ['s19', '무지개 철검', 'straight', 'light', 2100, 'rare'],
+  ['s20', '용왕의 송곳니', 'fang', 'ice', 2900, 'epic'],
+  ['s21', '태양의 검', 'long', 'light', 3000, 'epic'],
+  ['s22', '지옥불 대검', 'great', 'fire', 3100, 'epic'],
+  ['s23', '영원의 서리', 'rapier', 'ice', 3200, 'epic'],
+  ['s24', '천둥군주의 도', 'katana', 'bolt', 3300, 'epic'],
+  ['s25', '하늘 베는 검', 'long', 'wind', 3400, 'epic'],
+  ['s26', '공허의 송곳니', 'fang', 'dark', 4600, 'legend'],
+  ['s27', '대천사의 대검', 'great', 'light', 4800, 'legend'],
+  ['s28', '검성의 유산', 'long', 'none', 5000, 'legend'],
+  ['s29', '종말의 대검', 'great', 'dark', 5400, 'legend'],
+  ['s30', '창세의 검', 'long', 'light', 6000, 'legend'],
 ];
-export const SWORDS = RAW.map(([id, name, min, max, base, shape, el, w]) => ({ id, name, min, max, base, shape, el, w }));
-export const SWORD_BY_ID = Object.fromEntries(SWORDS.map((s) => [s.id, s]));
+export const SWORDS = RAW.map(([id, name, shape, el, base, grade]) => ({ id, name, shape, el, base, grade }));
+// 고급 검 5종 (신화 등급): 사신 상인 전용. 0강부터 일반 검 최상급의 약 1.5배, 웅장한 이펙트와 고유 스킬
+export const PREMIUM = [
+  { id: 'x01', name: '새벽왕의 성검', shape: 'long', el: 'light', base: 9000, grade: 'mythic', premium: true, skills: ['여명참', '성광 관통', '태양륜', '새벽왕 강림'] },
+  { id: 'x02', name: '흑룡 참마도', shape: 'great', el: 'dark', base: 9500, grade: 'mythic', premium: true, skills: ['흑룡조', '용린 관통', '흑염 회오리', '흑룡 현신'] },
+  { id: 'x03', name: '천뢰 신도', shape: 'katana', el: 'bolt', base: 9200, grade: 'mythic', premium: true, skills: ['뇌광참', '천뢰 일섬', '뇌신 강림진', '만뢰 심판'] },
+  { id: 'x04', name: '홍련 업화검', shape: 'curved', el: 'fire', base: 9300, grade: 'mythic', premium: true, skills: ['홍련참', '업화 관통', '화염 연옥', '홍련 개화'] },
+  { id: 'x05', name: '빙결 여제의 세검', shape: 'rapier', el: 'ice', base: 9100, grade: 'mythic', premium: true, skills: ['빙화참', '서릿발 관통', '빙결 결계', '여제의 겨울'] },
+];
+export const SWORD_BY_ID = Object.fromEntries([BASE_SWORD, ...SWORDS, ...PREMIUM].map((s) => [s.id, s]));
+// 각성: 등급 가중치로 30종 중 하나
+export function awaken(rnd) {
+  const sum = SWORDS.reduce((a, s) => a + GRADES[s.grade].w, 0);
+  let r = rnd() * sum;
+  for (const s of SWORDS) if ((r -= GRADES[s.grade].w) <= 0) return s.id;
+  return SWORDS[0].id;
+}
 
 // 강화 확률(%). +0 기준 영상 수치(손상 12.5 / 유지 20.8 / 성공 58.4 / 대성공 8.3)에서 시작
-export function odds(level) {
-  const destroy = level < 3 ? 0 : Math.min(35, (level - 2) * 1.3);
+// 신내림 중에는 파괴가 유지로 바뀐다
+export function odds(level, divine = false) {
+  let destroy = level < 3 ? 0 : Math.min(35, (level - 2) * 1.3);
   const damage = level < 1 ? 12.5 : Math.max(6, 12.5 - level * 0.15);
   const great = Math.max(3, 8.3 - level * 0.17);
-  const keep = Math.max(10, 20.8 - level * 0.15);
+  let keep = Math.max(10, 20.8 - level * 0.15);
+  if (divine) { keep += destroy; destroy = 0; }
   const success = 100 - destroy - damage - keep - great;
   const r = (v) => Math.round(v * 10) / 10;
   return { destroy: r(destroy), damage: r(damage), keep: r(keep), success: r(success), great: r(great) };
 }
-
 // 0~100 사이 주사위 값 → 결과
-export function outcomeOf(r, level) {
-  const o = odds(level);
+export function outcomeOf(r, level, divine = false) {
+  const o = odds(level, divine);
   if (r < o.destroy) return 'destroy';
   if (r < o.destroy + o.damage) return 'damage';
   if (r < o.destroy + o.damage + o.keep) return 'keep';
   if (r < o.destroy + o.damage + o.keep + o.success) return 'success';
   return 'great';
 }
-export const OUTCOME_NAME = { destroy: '파괴', damage: '손상', keep: '유지', success: '성공', great: '대성공' };
-
-export const swordValue = (s) => Math.round(SWORD_BY_ID[s.id].base * 1.5 ** s.level);
-export const enhanceCost = (level, debt = 0) => Math.round(30 * 1.32 ** level * (debt > 0 ? 1.2 : 1));
-export const attackPower = (s) => Math.round((8 + SWORD_BY_ID[s.id].base / 100) * 1.18 ** s.level);
-export const maxHp = (s) => 100 + s.level * 20;
-
-// 강화 단계가 바뀌면 검 종류가 바뀔 수 있다
-export function evolve(id, level, rnd) {
-  const cur = SWORD_BY_ID[id];
-  const cands = SWORDS.filter((s) => level >= s.min && level <= s.max);
-  if (!cands.length) return id;
-  if (cur && level >= cur.min && level <= cur.max && rnd() < 0.8) return id;
-  let sum = cands.reduce((a, s) => a + s.w, 0), r = rnd() * sum;
-  for (const s of cands) if ((r -= s.w) <= 0) return s.id;
-  return cands[0].id;
+// 단계 변화. 신내림 중: 성공 +2~4, 대성공 +4~5
+export function levelGain(outcome, divine, rnd) {
+  if (outcome === 'damage') return -1;
+  if (outcome === 'success') return divine ? 2 + Math.floor(rnd() * 3) : 1;
+  if (outcome === 'great') return divine ? 4 + Math.floor(rnd() * 2) : 2;
+  return 0;
 }
-export const freshSword = (rnd) => ({ id: rnd() < 0.75 ? 's01' : 's02', level: 0 });
+export const OUTCOME_NAME = { destroy: '파괴', damage: '손상', keep: '유지', success: '성공', great: '대성공', awaken: '각성' };
 
-// ── 스킬: 강화 구간마다 3개씩 (+0은 기본 공격만) ──
+export const swordValue = (s) => Math.round(SWORD_BY_ID[s.id].base * 1.5 ** s.lv);
+export const attackPower = (s) => Math.round((8 + SWORD_BY_ID[s.id].base / 100) * 1.18 ** s.lv);
+export const maxHp = (s) => 100 + s.lv * 20 + (SWORD_BY_ID[s.id].premium ? 150 : 0);
+
+// ── 스킬: 검마다 4개, 처음부터 전부 열림. 강화 구간을 넘을 때마다 같은 스킬이 리워크(더 강하고 화려하게) ──
 export const TIERS = [
-  { min: 1, max: 3, name: '견습' },
+  { min: 0, max: 3, name: '견습' },
   { min: 4, max: 5, name: '숙련' },
   { min: 6, max: 10, name: '달인' },
   { min: 11, max: 30, name: '검성' },
 ];
-export const tierOf = (level) => TIERS.findIndex((t) => level >= t.min && level <= t.max);
-export const BASIC = { key: 'basic', name: '기본 공격', mult: 1, cd: 0.6, range: 3 };
+export const tierOf = (lv) => Math.max(0, TIERS.findIndex((t) => lv >= t.min && lv <= t.max));
+export const BASIC = { key: 'basic', name: '기본 공격', mult: 1, cd: 0.6, range: 3, vfx: 'swing' };
+// SKILLS[칸][구간]
 export const SKILLS = [
-  [
-    { key: 'slash', name: '베기', mult: 1.6, cd: 2, range: 3 },
-    { key: 'thrust', name: '찌르기', mult: 2.2, cd: 4, range: 4.5 },
-    { key: 'breath', name: '숨 고르기', heal: 0.25, cd: 12 },
+  [ // 1: 단일 근접
+    { name: '베기', mult: 1.6, cd: 2, range: 3, vfx: 'slash' },
+    { name: '쌍월 베기', mult: 2.3, cd: 2, range: 3.2, vfx: 'slash' },
+    { name: '초승달 참격', mult: 3.2, cd: 2, range: 3.6, vfx: 'crescent' },
+    { name: '천월참', mult: 4.6, cd: 2, range: 4.2, vfx: 'crescent' },
   ],
-  [
-    { key: 'spin', name: '회전베기', mult: 1.5, cd: 6, range: 3, aoe: 4 },
-    { key: 'smash', name: '강타', mult: 3.2, cd: 8, range: 3 },
-    { key: 'plunder', name: '약탈', mult: 1.3, cd: 10, range: 3, gold: 2 },
+  [ // 2: 원거리 직선
+    { name: '찌르기', mult: 2.0, cd: 4, range: 4.5, vfx: 'thrust' },
+    { name: '관통 찌르기', mult: 2.8, cd: 4, range: 7, vfx: 'thrust' },
+    { name: '검기 발사', mult: 3.6, cd: 5, range: 12, vfx: 'wave' },
+    { name: '섬광일섬', mult: 6.5, cd: 6, range: 16, vfx: 'beam' },
   ],
-  [
-    { key: 'wave', name: '검기 발사', mult: 2.6, cd: 6, range: 12 },
-    { key: 'flurry', name: '연속베기', mult: 4.5, cd: 10, range: 3 },
-    { key: 'guard', name: '수호의 맹세', heal: 0.45, cd: 18 },
+  [ // 3: 광역
+    { name: '회전베기', mult: 1.3, cd: 6, range: 3, aoe: 3.5, vfx: 'spin' },
+    { name: '회오리 베기', mult: 1.8, cd: 6, range: 3, aoe: 4.5, vfx: 'spin' },
+    { name: '대지 가르기', mult: 2.6, cd: 7, range: 3, aoe: 6, vfx: 'quake' },
+    { name: '천붕지열', mult: 3.8, cd: 8, range: 3, aoe: 8, vfx: 'quake' },
   ],
-  [
-    { key: 'quake', name: '대지 가르기', mult: 4, cd: 10, range: 3, aoe: 7 },
-    { key: 'flash', name: '섬광일섬', mult: 8, cd: 14, range: 10 },
-    { key: 'awaken', name: '검성 각성', scale: true, cd: 30, range: 3, aoe: 5 },
+  [ // 4: 회복 → 각성
+    { name: '숨 고르기', heal: 0.25, cd: 12, vfx: 'heal' },
+    { name: '수호의 맹세', heal: 0.4, cd: 14, vfx: 'heal' },
+    { name: '검혼 해방', mult: 4, heal: 0.2, cd: 18, range: 3, aoe: 5, vfx: 'burst' },
+    { name: '검성 각성', scale: true, heal: 0.3, cd: 24, range: 3, aoe: 7, vfx: 'burst' },
   ],
 ];
-export function skillsFor(sword) {
-  const t = tierOf(sword.level);
-  if (t < 0) return [];
-  const el = ELEMENTS[SWORD_BY_ID[sword.id].el];
-  return SKILLS[t].map((s) => ({ ...s, name: el.prefix ? `${el.prefix} ${s.name}` : s.name }));
+const PREMIUM_TIER = ['', '진 ', '극 ', '신 '];
+export function skillsFor(s) {
+  const def = SWORD_BY_ID[s.id] || BASE_SWORD, t = tierOf(s.lv), el = ELEMENTS[def.el];
+  return SKILLS.map((tiers, i) => {
+    const k = { ...tiers[t], slot: i + 1, tier: t, el: def.el };
+    if (def.premium) { // 고급 검: 고유 이름 + 40% 더 강하고 연출이 웅장
+      k.name = PREMIUM_TIER[t] + def.skills[i];
+      if (k.mult) k.mult *= 1.4;
+      if (k.aoe) k.aoe *= 1.2;
+      k.grand = true;
+    } else if (el.prefix && def.id !== 'base') k.name = `${el.prefix} ${k.name}`;
+    return k;
+  });
+}
+
+// ── 상점(진열장): 게임 하루마다 바뀌는 무작위 3품목 (모두 같음) ──
+export const SHOP_POOL = [
+  { k: 'orb', name: '수정구슬', price: ORB_PRICE, desc: '다음 강화 결과를 봄 · 주 6회' },
+  { k: 'potion3', name: '체력 물약 3개', price: POTION_PRICE * 3 },
+  { k: 'potion10', name: '체력 물약 10개', price: POTION_PRICE * 9 },
+  { k: 'base', name: '기본검', price: 2500, desc: '바닥에 놓아 드림' },
+  { k: 'guard', name: '수호 부적', price: 6000, desc: '파괴 1회를 막음' },
+  { k: 'whet', name: '숫돌', price: 1500, desc: '손상 1회를 막음' },
+  { k: 'luck', name: '행운 부적', price: 3000, desc: '신내림 눈금 +5' },
+];
+// ── 사신 상인: 게임 시간 3일마다 방문. 고급 검은 여기서만, 낮은 확률 ──
+export const REAPER_POOL = [
+  { k: 'guard3', name: '수호 부적 3장', price: 15000 },
+  { k: 'divine', name: '신내림 두루마리', price: 12000, desc: '즉시 신내림' },
+  { k: 'potion20', name: '체력 물약 20개', price: 5000 },
+  { k: 'base3', name: '기본검 3자루', price: 6000 },
+];
+export const isReaperDay = (day) => day % REAPER_EVERY === 0;
+function pickN(pool, n, rnd) {
+  const a = [...pool];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a.slice(0, n);
+}
+export const shopFor = (day) => pickN(SHOP_POOL, 3, mulberry32(day * 7919 + 13));
+export function reaperFor(day) {
+  if (!isReaperDay(day)) return [];
+  const rnd = mulberry32(day * 104729 + 7), items = pickN(REAPER_POOL, 3, rnd);
+  if (rnd() < 0.25) { // 25% 확률로 고급 검 하나가 진열됨
+    const p = PREMIUM[Math.floor(rnd() * PREMIUM.length)];
+    items[1] = { k: 'premium', id: p.id, name: p.name, price: 180000, desc: '신화 등급 · 고급 검' };
+  }
+  return items;
 }
 
 // ── 섬 몬스터: 바깥(초원) → 안쪽(보스)으로 갈수록 강해짐 ──
 export const MONSTERS = {
-  slime: { name: '슬라임', hp: 40, atk: 4, gold: 25, orb: 0.01, rMin: 68, rMax: 82, count: 14, respawn: 15, radius: 0.7 },
-  wolf: { name: '회색 늑대', hp: 260, atk: 14, gold: 120, orb: 0.03, rMin: 51, rMax: 64, count: 10, respawn: 25, radius: 0.9 },
-  golem: { name: '바위 골렘', hp: 1600, atk: 45, gold: 700, orb: 0.08, rMin: 33, rMax: 46, count: 6, respawn: 45, radius: 1.4 },
-  boss: { name: '심연의 대장장이', hp: 60000, atk: 160, gold: 40000, orb: 1, rMin: 0, rMax: 0, count: 1, respawn: 600, radius: 3 },
+  slime: { name: '슬라임', hp: 40, atk: 4, gold: 25, drop: 0.02, rMin: 68, rMax: 82, count: 14, respawn: 15, radius: 0.7 },
+  wolf: { name: '회색 늑대', hp: 260, atk: 14, gold: 120, drop: 0.05, rMin: 51, rMax: 64, count: 10, respawn: 25, radius: 0.9 },
+  golem: { name: '바위 골렘', hp: 1600, atk: 45, gold: 700, drop: 0.12, rMin: 33, rMax: 46, count: 6, respawn: 45, radius: 1.4 },
+  boss: { name: '심연의 대장장이', hp: 60000, atk: 160, gold: 40000, drop: 1, rMin: 0, rMax: 0, count: 1, respawn: 600, radius: 3 },
 };
 export const ZONES = [
   { r: 29, name: '콜로세움 · 결투장 · 보스' },
@@ -177,23 +250,44 @@ export const ZONES = [
 ];
 export const ARENA = { inner: 20, outer: 28, gates: 4, gateHalf: 0.17 };
 
+// ── 작업실 안 위치 (서버가 바닥 검 위치를 검사할 때도 씀) ──
+export const ROOM = { w: 4, d: 3.5, throwFrom: { x: -3.6, z: 0 } };
+
 export function newPlayer(id, name) {
   return {
-    id, name, gold: 1000, debt: 0, strikes: 0, quota: START_QUOTA, submitted: 0, swordsLeft: SWORDS_PER_ROUND,
-    round: 1, sword: { id: 's01', level: 0 }, sn: 1, orb: null, potions: 3, dex: ['s01'], kills: 0, deaths: 0, slot: -1, best: 0,
-    pvp: { points: 0, kills: 0, deaths: 0 },
+    id, name, gold: 1000, debt: 0, strikes: 0, quota: START_QUOTA, round: 1,
+    swords: [], su: 0, equip: null, lastDay: 0, hits: 0, divineUntil: 0,
+    orb: null, potions: 3, guard: 0, whet: 0, bought: { day: 0, shop: [], reaper: [] },
+    dex: {}, kills: 0, deaths: 0, slot: -1, pvp: { points: 0, kills: 0, deaths: 0 },
   };
 }
 // 예전 저장 데이터를 새 형식으로
 export function upgradePlayer(p) {
   if ('orbs' in p) { p.orb = p.orbs > 0 ? { charges: ORB_CHARGES, week: weekId() } : null; delete p.orbs; }
-  p.sn ??= 1; p.potions ??= 3; p.pvp ??= { points: 0, kills: 0, deaths: 0 };
+  if (!Array.isArray(p.swords)) {
+    p.swords = [];
+    p.su = 0;
+    if (p.sword && p.sword.id !== 's01' && p.sword.id !== 's02') p.swords.push({ u: ++p.su, id: p.sword.id, lv: p.sword.level || 0, loc: 'anvil' });
+    delete p.sword; delete p.sn; delete p.swordsLeft; delete p.submitted; delete p.next; delete p.best;
+    p.quota = Math.min(p.quota || START_QUOTA, START_QUOTA * 4);
+  }
+  if (Array.isArray(p.dex)) p.dex = Object.fromEntries(p.dex.filter((id) => SWORD_BY_ID[id]).map((id) => [id, 0]));
+  p.lastDay ??= 0; p.hits ??= 0; p.divineUntil ??= 0; p.equip ??= null; p.guard ??= 0; p.whet ??= 0;
+  p.bought ??= { day: 0, shop: [], reaper: [] };
+  p.potions ??= 3; p.pvp ??= { points: 0, kills: 0, deaths: 0 };
   return p;
 }
 // 이번 주 충전 반영
 export function refreshOrb(p, now = Date.now()) {
   if (p.orb && p.orb.week !== weekId(now)) { p.orb.week = weekId(now); p.orb.charges = ORB_CHARGES; return true; }
   return false;
+}
+// 섬에 들고 나가는 검: 장착한 검 → 없으면 방 안에서 가장 센 검 → 없으면 맨손 대신 기본검
+export function equippedOf(p) {
+  const eq = p.swords.find((s) => s.u === p.equip);
+  if (eq) return eq;
+  const best = [...p.swords].sort((a, b) => attackPower(b) - attackPower(a))[0];
+  return best || { u: 0, id: 'base', lv: 0 };
 }
 
 export function mulberry32(a) {

@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { SWORD_BY_ID, ELEMENTS } from './data.js';
 
+const GRADE_RANK = { common: 0, uncommon: 1, rare: 2, epic: 3, legend: 4, mythic: 5 };
+
 const TAU = Math.PI * 2;
 
 // 모양별 윤곽 + 등(spine) 위치. 칼날은 y=0(가드)에서 y=L(끝)으로
@@ -42,16 +44,20 @@ function extrude(points, depth, bevel) {
 }
 
 export function buildSword(state, opts = {}) {
-  const def = SWORD_BY_ID[state?.id] || SWORD_BY_ID.s01;
-  const L = state?.level || 0, el = ELEMENTS[def.el], elCol = new THREE.Color(el.color);
+  const def = SWORD_BY_ID[state?.id] || SWORD_BY_ID.base;
+  // lv = 실제 강화 단계(크기에 씀), L = 겉모습 단계 (등급이 높을수록 +0부터 화려함, 고급 검은 훨씬 더)
+  const lv = state?.lv ?? state?.level ?? 0, G = GRADE_RANK[def.grade] || 0;
+  const L = def.id === 'base' ? 0 : Math.min(30, lv + G * 2 + (def.premium ? 10 : 0));
+  const el = ELEMENTS[def.el], elCol = new THREE.Color(el.color);
   const balance = !!opts.balance, g = new THREE.Group(), updates = [];
-  const len = (0.95 + L * 0.012) * (def.shape === 'dagger' ? 0.7 : def.shape === 'great' ? 1.08 : 1);
-  const w = 0.055 + L * 0.0012;
+  const seed = [...def.id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0, variant = def.shape === 'katana' ? 2 : seed % 4;
+  const len = (0.95 + lv * 0.012 + G * 0.02) * (def.shape === 'dagger' ? 0.7 : def.shape === 'great' ? 1.08 : 1);
+  const w = 0.055 + lv * 0.0012 + G * 0.003;
   const Mat = balance ? THREE.MeshStandardMaterial : THREE.MeshPhysicalMaterial;
   const phys = (o) => new Mat(balance ? o : { clearcoat: 0.5, clearcoatRoughness: 0.2, ...o });
 
   // ── 재질 ──
-  const base = L < 5 ? new THREE.Color(0x8b8378) : L < 15 ? new THREE.Color(0xb9bec8) : new THREE.Color(0xd2d7e2).lerp(elCol, Math.min(0.4, (L - 15) * 0.03));
+  const base = def.id === 'base' ? new THREE.Color(0x9a9a9e) : L < 5 ? new THREE.Color(0x8b8378) : L < 15 ? new THREE.Color(0xb9bec8) : new THREE.Color(0xd2d7e2).lerp(elCol, Math.min(0.4, (L - 15) * 0.03));
   const rough = Math.max(0.12, 0.6 - L * 0.016);
   const glow = L < 8 ? 0 : (L - 7) * 0.035;
   const coreMat = phys({ color: base.clone().multiplyScalar(0.82), metalness: 1, roughness: rough + 0.08, emissive: elCol, emissiveIntensity: glow * 0.6 });
@@ -113,15 +119,26 @@ export function buildSword(state, opts = {}) {
   const gw = def.shape === 'shovel' ? w * 2.6 : w * 4.6 + L * 0.004;
   const center = new THREE.Mesh(new THREE.BoxGeometry(w * 1.9, 0.055, 0.075), guardMat);
   g.add(center);
-  if (def.shape !== 'shovel') {
+  if (variant === 2 && def.shape !== 'shovel') { // 원반 가드 (도·카타나 계열)
+    const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(w * 2.1, w * 2.1, 0.02, 32), guardMat);
+    tsuba.rotation.x = Math.PI / 2;
+    tsuba.scale.set(1, 1, 1);
+    g.add(tsuba);
+  } else if (variant === 3 && def.shape !== 'shovel') { // 고리 가드
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(w * 1.5, 0.009, 10, 32), guardMat);
+    ring.position.y = 0.01;
+    g.add(ring);
+  }
+  if (def.shape !== 'shovel' && variant !== 2) {
     for (const sgn of [-1, 1]) {
       const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.02, gw * 0.42, 10), guardMat);
       arm.rotation.z = sgn * Math.PI / 2;
       arm.position.x = sgn * (w * 0.95 + gw * 0.21);
-      if (L >= 8) { arm.rotation.z += sgn * 0.25; arm.position.y = 0.012; } // 살짝 위로 휜 퀼런
+      if (variant === 1) { arm.rotation.z -= sgn * 0.35; arm.position.y = -0.02; } // 아래로 휜 퀼런
+      else if (L >= 8) { arm.rotation.z += sgn * 0.25; arm.position.y = 0.012; } // 살짝 위로 휜 퀼런
       g.add(arm);
       const fin = new THREE.Mesh(L >= 15 ? new THREE.OctahedronGeometry(0.022) : new THREE.SphereGeometry(0.02, 10, 8), L >= 15 ? gemMat : guardMat);
-      fin.position.set(sgn * (w * 0.95 + gw * 0.42), L >= 8 ? 0.04 : 0, 0);
+      fin.position.set(sgn * (w * 0.95 + gw * 0.42), variant === 1 ? -0.07 : L >= 8 ? 0.04 : 0, 0);
       g.add(fin);
       if (L >= 12) { // 날개
         const wing = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.1 + L * 0.002, 6), guardMat);
@@ -208,7 +225,13 @@ export function buildSword(state, opts = {}) {
       edgeMat.emissiveIntensity = bi + Math.sin(t * 3) * 0.18;
     });
   }
-  if (def.id === 's07') { // 무지개 철검
+  if (def.premium) { // 고급 검: 뒤에서 은은히 도는 후광 + 금빛 테
+    const halo = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.17, 64), new THREE.MeshBasicMaterial({ color: elCol, transparent: true, opacity: 0.55, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+    halo.position.y = len * 0.82;
+    g.add(halo);
+    updates.push((t) => { halo.rotation.z = t * 0.6; halo.scale.setScalar(1 + Math.sin(t * 2.2) * 0.08); });
+  }
+  if (def.id === 's19') { // 무지개 철검
     edgeMat.color.set(0xffffff);
     edgeMat.emissiveIntensity = 0.7;
     updates.push((t) => edgeMat.emissive.setHSL((t * 0.15) % 1, 1, 0.5));

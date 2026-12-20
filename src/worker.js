@@ -67,6 +67,7 @@ export class Island extends DurableObject {
     this.hp = new Map(); // pid → {hp, at, hit}  (메모리만, DB 저장 안 함)
     this.cd = new Map(); // pid:slot → 쿨다운 끝 시각
     this.rate = new Map(); // ws → 초당 메시지 수
+    this.lastHit = new Map(); // pid → 마지막 망치질 시각
     this.mons = new Map(spawnMonsters().map((m) => [m.id, m]));
   }
 
@@ -103,15 +104,39 @@ export class Island extends DurableObject {
   sendState(ws, p) {
     const now = Date.now();
     if (D.refreshOrb(p, now)) this.save(p);
-    const { next, ...rest } = p;
-    const oracle = next && next.key === this.swordKey(p) && next.seen ? D.outcomeOf(next.r, p.sword.level) : null;
-    this.send(ws, { t: 'state', now: Date.now(), me: { ...rest, oracle, duelLv: D.duelLevel(p.pvp.points), hp: this.getHp(p, now), maxHp: D.maxHp(p.sword) } });
+    const { next, ...rest } = p, an = this.anvil(p), day = D.gameDay(now);
+    const oracle = an && next && next.key === this.swordKey(an) && next.seen ? D.outcomeOf(next.r, an.lv, now < p.divineUntil) : null;
+    const eq = D.equippedOf(p);
+    this.send(ws, {
+      t: 'state', now, me: {
+        ...rest, oracle, eq, divineLeft: Math.max(0, p.divineUntil - now), duelLv: D.duelLevel(p.pvp.points),
+        hp: this.getHp(p, now), maxHp: D.maxHp(eq), day, shop: D.shopFor(day), reaper: D.reaperFor(day),
+      },
+    });
   }
-  swordKey(p) { return p.sn + ':' + p.sword.level; }
-  newSword(p) { p.sword = D.freshSword(rand); p.sn = (p.sn || 0) + 1; }
+  anvil(p) { return p.swords.find((x) => x.loc === 'anvil'); }
+  swordKey(s) { return s.u + ':' + s.id + ':' + s.lv; }
   income(p, amount) {
     if (p.debt > 0) { const pay = Math.min(p.debt, Math.floor(amount * 0.3)); p.debt -= pay; amount -= pay; }
     p.gold += amount;
+  }
+  // 바닥에 검 하나 놓기 (창문 앞 무작위 위치)
+  dropSword(p, id, near = D.ROOM.throwFrom) {
+    if (p.swords.length >= D.ROOM_CAP) return null;
+    const s = { u: ++p.su, id, lv: 0, loc: 'floor', x: r2(near.x + 0.9 + rand() * 1.6), z: r2(near.z + (rand() - 0.5) * 2.4), r: r2(rand() * Math.PI * 2) };
+    p.swords.push(s);
+    return s;
+  }
+  // 게임 하루가 지날 때마다 창문에서 기본검 3자루를 던져 준다 (접속하지 않은 날 몫도 방 수용량까지)
+  throwDaily(ws, p) {
+    const day = D.gameDay(Date.now());
+    if (p.lastDay >= day) return;
+    const days = p.lastDay ? day - p.lastDay : 1, n = Math.min(days * D.DAILY_SWORDS, D.ROOM_CAP - p.swords.length);
+    p.lastDay = day;
+    const us = [];
+    for (let i = 0; i < n; i++) { const s = this.dropSword(p, 'base'); if (s) us.push(s.u); }
+    this.save(p);
+    if (us.length) this.send(ws, { t: 'thrown', us });
   }
 
   // ── 메시지 처리 ──
@@ -130,8 +155,11 @@ export class Island extends DurableObject {
     const p = this.player(a.pid);
     if (!p) return;
     switch (m.t) {
-      case 'enhance': return this.enhance(ws, p, m);
-      case 'submit': return this.submit(ws, p);
+      case 'enhance': return this.enhance(ws, p);
+      case 'place': return this.place(ws, p, m);
+      case 'bell': return this.bell(ws, p);
+      case 'equip': return this.equip(ws, p, m);
+      case 'day': this.throwDaily(ws, p); return this.sendState(ws, p);
       case 'buy': return this.buy(ws, p, m);
       case 'gaze': return this.gaze(ws, p);
       case 'potion': if (a.scene === 'island') this.potion(ws, a, p); return;
@@ -190,6 +218,8 @@ export class Island extends DurableObject {
     this.save(p);
     this.put(ws, { pid, slot, scene: 'workshop', x: 0, y: 0, z: 0, ry: 0, t: 0 });
     this.sendState(ws, p);
+    this.throwDaily(ws, p);
+    this.sendState(ws, p);
     this.broadcastSlots();
   }
 
@@ -198,106 +228,158 @@ export class Island extends DurableObject {
     const socks = this.sockets((x) => x.pid && !x.gone);
     for (const w of socks) {
       const x = this.att(w), p = this.player(x.pid);
-      if (p) slots[x.slot] = { name: p.name, sword: p.sword, lv: D.duelLevel(p.pvp.points) };
+      if (p) slots[x.slot] = { name: p.name, sword: D.equippedOf(p), lv: D.duelLevel(p.pvp.points) };
     }
     const msg = json({ t: 'slots', slots });
     for (const w of socks) try { w.send(msg); } catch {}
   }
 
-  // ── 작업실: 강화 / 상납 / 상점 / 빚 ──
-  enhance(ws, p, m) {
-    const s = p.sword;
-    if (s.level >= D.MAX_LEVEL) return this.send(ws, { t: 'err', msg: '이미 최대 강화입니다' });
-    const cost = D.enhanceCost(s.level, p.debt);
-    if (p.gold < cost) return this.send(ws, { t: 'err', msg: '골드가 부족합니다' });
-    p.gold -= cost;
-    // 수정구슬로 미리 본 결과가 있으면 그 주사위를 그대로 쓴다 (예언은 반드시 맞는다)
-    const r = p.next && p.next.key === this.swordKey(p) ? p.next.r : rand() * 100;
-    delete p.next;
-    const before = { ...s }, outcome = D.outcomeOf(r, s.level);
-    const res = { t: 'enhance', outcome, before, cost };
-    if (outcome === 'destroy') {
-      p.swordsLeft--;
-      this.newSword(p);
-      if (p.swordsLeft <= 0) this.fail(p, res);
+  // ── 작업실: 강화 / 검 옮기기 / 상납(종) / 상점 / 빚 ──
+  enhance(ws, p) {
+    const s = this.anvil(p), now = Date.now();
+    if (!s) return this.send(ws, { t: 'err', msg: '강화대에 검이 없습니다' });
+    if (s.lv >= D.MAX_LEVEL) return this.send(ws, { t: 'err', msg: '이미 최대 강화입니다' });
+    const divine = now < p.divineUntil;
+    if (now - (this.lastHit.get(p.id) || 0) < (divine ? 140 : 320)) return; // 망치질 간격 (신내림 중엔 더 빠르게)
+    this.lastHit.set(p.id, now);
+    const before = { u: s.u, id: s.id, lv: s.lv }, res = { t: 'enhance', before, divine };
+    if (s.id === 'base') { // 기본검 첫 망치질 = 각성 (실패 없음)
+      s.id = D.awaken(rand);
+      s.lv = 0;
+      res.outcome = 'awaken';
     } else {
-      const lv = Math.max(0, Math.min(D.MAX_LEVEL, s.level + { damage: -1, keep: 0, success: 1, great: 2 }[outcome]));
-      if (lv !== s.level) p.sword = { id: D.evolve(s.id, lv, rand), level: lv };
+      // 수정구슬로 미리 본 결과가 있으면 그 주사위를 그대로 쓴다 (예언은 반드시 맞는다)
+      const r = p.next && p.next.key === this.swordKey(s) ? p.next.r : rand() * 100;
+      let outcome = D.outcomeOf(r, s.lv, divine);
+      if (outcome === 'destroy' && p.guard > 0) { p.guard--; outcome = 'keep'; res.saved = '수호 부적'; }
+      if (outcome === 'damage' && p.whet > 0) { p.whet--; outcome = 'keep'; res.saved = '숫돌'; }
+      res.outcome = outcome;
+      if (outcome === 'destroy') {
+        p.swords = p.swords.filter((x) => x !== s);
+        if (p.equip === s.u) p.equip = null;
+      } else s.lv = Math.max(0, Math.min(D.MAX_LEVEL, s.lv + D.levelGain(outcome, divine, rand)));
     }
-    if (!p.dex.includes(p.sword.id)) { p.dex.push(p.sword.id); res.newDex = p.sword.id; }
-    p.best = Math.max(p.best || 0, p.sword.level);
-    res.after = p.sword;
-    if (p.sword.level >= 20 && p.sword.level > before.level) this.log(p.id, 'enhance', { before, after: p.sword });
-    this.save(p);
-    this.send(ws, res);
-    this.sendState(ws, p);
-    if (before.level !== p.sword.level || before.id !== p.sword.id) this.broadcastSlots();
-  }
-
-  submit(ws, p) {
-    const value = D.swordValue(p.sword), res = { t: 'submit', value, sword: p.sword };
-    p.submitted += value;
-    p.swordsLeft--;
-    if (p.submitted >= p.quota) {
-      const reward = Math.round(p.quota * 0.3);
-      this.income(p, reward);
-      Object.assign(res, { clear: true, reward, round: p.round });
-      p.round++;
-      p.quota = Math.round((p.quota * 1.7) / 100) * 100;
-      p.submitted = 0;
-      p.swordsLeft = D.SWORDS_PER_ROUND;
-    } else if (p.swordsLeft <= 0) this.fail(p, res);
     delete p.next;
-    this.newSword(p);
-    if (!p.dex.includes(p.sword.id)) p.dex.push(p.sword.id);
+    // 신내림 눈금: 신내림 중이 아닐 때 망치질 10번마다
+    if (!divine && ++p.hits >= D.DIVINE_EVERY) { p.hits = 0; p.divineUntil = now + D.DIVINE_MS; res.divineStart = true; }
+    if (res.outcome !== 'destroy') {
+      res.after = { u: s.u, id: s.id, lv: s.lv };
+      if ((p.dex[s.id] ?? -1) < s.lv) { if (p.dex[s.id] === undefined) res.newDex = s.id; p.dex[s.id] = s.lv; }
+      if (s.lv >= 20 && s.lv > before.lv) this.log(p.id, 'enhance', { before, after: res.after });
+    }
     this.save(p);
     this.send(ws, res);
     this.sendState(ws, p);
     this.broadcastSlots();
   }
 
-  // 검을 다 쓰고도 목표 미달 → X 1개. X 3개면 못 채운 금액만큼 빚
-  fail(p, res) {
-    p.strikes++;
-    res.fail = true;
-    res.short = Math.max(0, p.quota - p.submitted);
-    if (p.strikes >= D.MAX_STRIKES) { p.debt += res.short; res.debt = res.short; p.strikes = 0; }
-    p.submitted = 0;
-    p.swordsLeft = D.SWORDS_PER_ROUND;
+  // 검 옮기기: 바닥 / 벽 진열대(3칸) / 강화대(1) / 상납대(6)
+  place(ws, p, m) {
+    const s = p.swords.find((x) => x.u === (m.u | 0));
+    if (!s) return;
+    const to = m.to, ok = () => { this.save(p); this.sendState(ws, p); };
+    if (to === 'anvil') {
+      const cur = this.anvil(p);
+      if (cur && cur !== s) return this.send(ws, { t: 'err', msg: '강화대에 이미 검이 있습니다' });
+      Object.assign(s, { loc: 'anvil' });
+    } else if (to === 'rack') {
+      const slot = m.s | 0;
+      if (slot < 0 || slot >= D.RACK_SLOTS) return;
+      if (p.swords.some((x) => x !== s && x.loc === 'rack' && x.s === slot)) return this.send(ws, { t: 'err', msg: '그 칸에는 이미 검이 있습니다' });
+      Object.assign(s, { loc: 'rack', s: slot });
+    } else if (to === 'altar') {
+      if (s.id === 'base') return this.send(ws, { t: 'err', msg: '기본검은 상납할 수 없습니다 · 먼저 망치질로 각성시키세요' });
+      if (s.loc !== 'altar' && p.swords.filter((x) => x.loc === 'altar').length >= D.ALTAR_CAP) return this.send(ws, { t: 'err', msg: '상납대가 꽉 찼습니다' });
+      Object.assign(s, { loc: 'altar' });
+    } else if (to === 'floor') {
+      const x = Math.max(-D.ROOM.w + 0.4, Math.min(D.ROOM.w - 0.4, +m.x || 0)), z = Math.max(-D.ROOM.d + 0.4, Math.min(D.ROOM.d - 0.4, +m.z || 0));
+      Object.assign(s, { loc: 'floor', x: r2(x), z: r2(z), r: r2(+m.r || 0) });
+    } else return;
+    if (to !== 'anvil' && p.next && p.next.key === this.swordKey(s)) delete p.next;
+    ok();
   }
 
+  equip(ws, p, m) {
+    const s = p.swords.find((x) => x.u === (m.u | 0));
+    p.equip = s ? s.u : null;
+    this.save(p);
+    this.sendState(ws, p);
+    this.broadcastSlots();
+  }
+
+  // 종: 상납대 위 검 전부를 한꺼번에 상납. 요구 가치를 넘긴 만큼 골드로 / 모자라면 실패 X (3번이면 모자란 만큼 빚)
+  bell(ws, p) {
+    const list = p.swords.filter((x) => x.loc === 'altar');
+    if (!list.length) return this.send(ws, { t: 'err', msg: '상납대에 올린 검이 없습니다' });
+    const value = list.reduce((a, x) => a + D.swordValue(x), 0), res = { t: 'submit', value, count: list.length, quota: p.quota };
+    p.swords = p.swords.filter((x) => x.loc !== 'altar');
+    if (list.some((x) => x.u === p.equip)) p.equip = null;
+    if (value >= p.quota) {
+      const reward = value - p.quota;
+      this.income(p, reward);
+      Object.assign(res, { clear: true, reward, round: p.round });
+      p.round++;
+      p.quota = Math.round((p.quota * 1.6) / 100) * 100;
+    } else {
+      p.strikes++;
+      Object.assign(res, { fail: true, short: p.quota - value });
+      if (p.strikes >= D.MAX_STRIKES) { p.debt += res.short; res.debt = res.short; p.strikes = 0; }
+    }
+    this.save(p);
+    this.send(ws, res);
+    this.sendState(ws, p);
+    this.broadcastSlots();
+  }
+
+  // 상점(매일 3품목) / 사신 상인(3일마다). 품목마다 하루 한 번
   buy(ws, p, m) {
-    if (m.item === 'orb') {
-      if (p.orb) return this.send(ws, { t: 'err', msg: '이미 수정구슬을 가지고 있습니다' });
-      if (p.gold < D.ORB_PRICE) return this.send(ws, { t: 'err', msg: '골드가 부족합니다' });
-      p.gold -= D.ORB_PRICE;
-      p.orb = { charges: D.ORB_CHARGES, week: D.weekId() };
-      this.save(p);
-      this.send(ws, { t: 'toast', msg: '수정구슬을 샀습니다 · 매주 6번 다음 강화 결과를 볼 수 있습니다' });
-    } else if (m.item === 'potion') {
-      const n = Math.max(1, Math.min(10, (m.n | 0) || 1)), price = D.POTION_PRICE * n;
-      if (p.gold < price) return this.send(ws, { t: 'err', msg: '골드가 부족합니다' });
-      p.gold -= price;
-      p.potions += n;
-      this.save(p);
-      this.send(ws, { t: 'toast', msg: `체력 물약 ${n}개 구매` });
-    } else return;
+    const day = D.gameDay(Date.now()), src = m.src === 'reaper' ? 'reaper' : 'shop', i = m.i | 0;
+    const list = src === 'reaper' ? D.reaperFor(day) : D.shopFor(day), it = list[i];
+    if (!it) return this.send(ws, { t: 'err', msg: src === 'reaper' ? '사신 상인이 오지 않는 날입니다' : '없는 물건입니다' });
+    if (p.bought.day !== day) p.bought = { day, shop: [], reaper: [] };
+    if (p.bought[src].includes(i)) return this.send(ws, { t: 'err', msg: '오늘은 이미 산 물건입니다' });
+    if (it.k === 'orb' && p.orb) return this.send(ws, { t: 'err', msg: '이미 수정구슬을 가지고 있습니다' });
+    const room = { base: 1, base3: 3, premium: 1 }[it.k];
+    if (room && p.swords.length + room > D.ROOM_CAP) return this.send(ws, { t: 'err', msg: '방에 검이 너무 많습니다' });
+    if (p.gold < it.price) return this.send(ws, { t: 'err', msg: '골드가 부족합니다' });
+    p.gold -= it.price;
+    p.bought[src].push(i);
+    const near = src === 'reaper' ? { x: 1.2, z: 1.6 } : { x: 1.6, z: -0.6 }, us = [];
+    switch (it.k) {
+      case 'orb': p.orb = { charges: D.ORB_CHARGES, week: D.weekId() }; break;
+      case 'potion3': p.potions += 3; break;
+      case 'potion10': p.potions += 10; break;
+      case 'potion20': p.potions += 20; break;
+      case 'guard': p.guard += 1; break;
+      case 'guard3': p.guard += 3; break;
+      case 'whet': p.whet += 1; break;
+      case 'luck': p.hits = Math.min(D.DIVINE_EVERY - 1, p.hits + 5); break;
+      case 'divine': p.divineUntil = Date.now() + D.DIVINE_MS; p.hits = 0; break;
+      case 'base': case 'base3': for (let k = 0; k < room; k++) us.push(this.dropSword(p, 'base', near)?.u); break;
+      case 'premium': us.push(this.dropSword(p, it.id, near)?.u); p.dex[it.id] ??= 0; break;
+    }
+    this.save(p);
+    this.send(ws, { t: 'toast', msg: `${it.name} 구매` });
+    if (us.length) this.send(ws, { t: 'bought', us: us.filter(Boolean), src });
     this.sendState(ws, p);
   }
 
-  // 수정구슬 들여다보기: 작업대 위 검의 다음 강화 결과를 미리 굴려서 보여 준다
+  // 수정구슬 들여다보기: 강화대 위 검의 다음 강화 결과를 미리 굴려서 보여 준다
   gaze(ws, p) {
     D.refreshOrb(p);
+    const s = this.anvil(p), divine = Date.now() < p.divineUntil;
     if (!p.orb) return this.send(ws, { t: 'err', msg: '수정구슬이 없습니다' });
     if (p.orb.charges <= 0) return this.send(ws, { t: 'err', msg: '구슬이 탁해졌습니다 · 월요일에 다시 맑아집니다' });
-    if (p.sword.level >= D.MAX_LEVEL) return this.send(ws, { t: 'err', msg: '최대 강화라 볼 것이 없습니다' });
-    const key = this.swordKey(p);
-    if (p.next?.key === key && p.next.seen) return this.send(ws, { t: 'oracle', outcome: D.outcomeOf(p.next.r, p.sword.level), again: true });
+    if (!s) return this.send(ws, { t: 'err', msg: '강화대에 검을 올려 두세요' });
+    if (s.id === 'base') return this.send(ws, { t: 'err', msg: '기본검은 첫 망치질에 반드시 각성합니다' });
+    if (s.lv >= D.MAX_LEVEL) return this.send(ws, { t: 'err', msg: '최대 강화라 볼 것이 없습니다' });
+    const key = this.swordKey(s);
+    if (p.next?.key === key && p.next.seen) return this.send(ws, { t: 'oracle', outcome: D.outcomeOf(p.next.r, s.lv, divine), again: true });
     if (p.next?.key !== key) p.next = { key, r: rand() * 100 };
     p.next.seen = true;
     p.orb.charges--;
     this.save(p);
-    this.send(ws, { t: 'oracle', outcome: D.outcomeOf(p.next.r, p.sword.level), charges: p.orb.charges });
+    this.send(ws, { t: 'oracle', outcome: D.outcomeOf(p.next.r, s.lv, divine), charges: p.orb.charges });
     this.sendState(ws, p);
   }
 
@@ -306,7 +388,7 @@ export class Island extends DurableObject {
     if (p.potions <= 0) return this.send(ws, { t: 'err', msg: '체력 물약이 없습니다' });
     if (now < (this.cd.get(key) || 0)) return;
     this.cd.set(key, now + 8000);
-    const max = D.maxHp(p.sword), hp = Math.min(max, this.getHp(p, now) + max * 0.5);
+    const max = D.maxHp(D.equippedOf(p)), hp = Math.min(max, this.getHp(p, now) + max * 0.5);
     Object.assign(this.hp.get(p.id), { hp, at: now });
     p.potions--;
     this.save(p);
@@ -331,7 +413,7 @@ export class Island extends DurableObject {
       Object.assign(a, { scene: 'island', x: sp.x, y: 0, z: sp.z, ry: sp.ry, t: Date.now(), spawn: Date.now() });
       this.put(ws, a);
       const others = this.sockets((x, w) => x.scene === 'island' && !x.gone && w !== ws);
-      this.send(ws, { t: 'island', now: Date.now(), you: sp, peers: others.map((w) => this.peer(w)), monsters: this.monList(), hp: this.getHp(p, Date.now()), maxHp: D.maxHp(p.sword) });
+      this.send(ws, { t: 'island', now: Date.now(), you: sp, peers: others.map((w) => this.peer(w)), monsters: this.monList(), hp: this.getHp(p, Date.now()), maxHp: D.maxHp(D.equippedOf(p)) });
       const msg = json({ t: 'join', p: this.peer(ws) });
       for (const w of others) try { w.send(msg); } catch {}
     } else if (m.scene === 'workshop' && a.scene === 'island') {
@@ -343,7 +425,7 @@ export class Island extends DurableObject {
   // 다른 유저에게는 pid(로그인 키 역할)를 절대 보내지 않고 슬롯 번호로만 식별
   peer(w) {
     const a = this.att(w), p = this.player(a.pid);
-    return { id: 'p' + a.slot, name: p?.name, slot: a.slot, x: r2(a.x), y: r2(a.y), z: r2(a.z), ry: r2(a.ry), sword: p?.sword, lv: D.duelLevel(p?.pvp?.points), hp: p ? this.getHp(p, Date.now()) : 0, max: p ? D.maxHp(p.sword) : 1 };
+    return { id: 'p' + a.slot, name: p?.name, slot: a.slot, x: r2(a.x), y: r2(a.y), z: r2(a.z), ry: r2(a.ry), sword: p && D.equippedOf(p), lv: D.duelLevel(p?.pvp?.points), hp: p ? this.getHp(p, Date.now()) : 0, max: p ? D.maxHp(D.equippedOf(p)) : 1 };
   }
   toIsland(o, except) {
     const s = json(o);
@@ -372,7 +454,7 @@ export class Island extends DurableObject {
   }
 
   getHp(p, now) {
-    const max = D.maxHp(p.sword);
+    const max = D.maxHp(D.equippedOf(p));
     let h = this.hp.get(p.id);
     if (!h) { h = { hp: max, at: now, hit: 0 }; this.hp.set(p.id, h); }
     const from = Math.max(h.at, h.hit + 5000); // 5초간 안 맞으면 초당 3% 회복
@@ -387,23 +469,26 @@ export class Island extends DurableObject {
   attack(ws, a, p, m) {
     if (m.x !== undefined && this.move(ws, a, m)) this.relay(ws, a);
     const now = Date.now(), slot = m.s | 0;
-    const sk = slot === 0 ? D.BASIC : D.skillsFor(p.sword)[slot - 1];
+    const eq = D.equippedOf(p), sk = slot === 0 ? D.BASIC : D.skillsFor(eq)[slot - 1];
     if (!sk) return;
     const key = p.id + ':' + slot;
     if (now < (this.cd.get(key) || 0) - 150) return; // 쿨다운 (네트워크 지연 150ms 허용)
     this.cd.set(key, now + sk.cd * 1000);
-    const max = D.maxHp(p.sword);
+    const max = D.maxHp(eq);
     let hp = this.getHp(p, now);
     const h = this.hp.get(p.id);
+    const fx = { t: 'fx', id: 'p' + a.slot, s: slot, vfx: sk.vfx, tier: sk.tier || 0, el: sk.el || 'none', grand: !!sk.grand, ry: a.ry };
     if (sk.heal) {
       hp = Math.min(max, hp + max * sk.heal);
       Object.assign(h, { hp, at: now });
-      this.send(ws, { t: 'hit', s: slot, targets: [], hp: Math.round(hp), max, heal: true });
-      return this.toIsland({ t: 'fx', id: 'p' + a.slot, s: slot }, ws);
+      if (!sk.mult && !sk.scale) { // 회복만 하는 스킬
+        this.send(ws, { t: 'hit', s: slot, targets: [], hp: Math.round(hp), max, heal: true });
+        return this.toIsland(fx, ws);
+      }
     }
     const dist = (o) => Math.hypot(o.x - a.x, o.z - a.z);
     for (const mo of this.mons.values()) this.revive(mo, now);
-    const atk = D.attackPower(p.sword), mult = sk.scale ? 2 + p.sword.level / 5 : sk.mult;
+    const atk = D.attackPower(eq), mult = sk.scale ? (2 + eq.lv / 5) * (sk.grand ? 1.4 : 1) : sk.mult;
     const roll = () => { const crit = rand() < 0.1; return { crit, k: (0.9 + rand() * 0.2) * (crit ? 1.8 : 1) }; };
 
     // 몬스터
@@ -433,7 +518,7 @@ export class Island extends DurableObject {
         mo.dead = true;
         mo.respawnAt = now + def.respawn * 1000;
         gold += Math.round(def.gold * (sk.gold || 1));
-        if (rand() < def.orb) { p.potions++; results.push({ id: mo.id, drop: '체력 물약' }); }
+        if (rand() < def.drop) { p.potions++; results.push({ id: mo.id, drop: '체력 물약' }); }
         p.kills++;
         changed = true;
       } else if (dist(mo) <= 5 + def.radius) taken += Math.round(def.atk * (0.8 + rand() * 0.4)); // 반격
@@ -442,12 +527,12 @@ export class Island extends DurableObject {
     for (const w of ptargets) {
       const x = this.att(w), q = this.player(x.pid);
       if (!q) continue;
-      const qmax = D.maxHp(q.sword), r = roll(), dmg = Math.round(atk * mult * r.k * 0.6); // 유저끼리는 60%
+      const qmax = D.maxHp(D.equippedOf(q)), r = roll(), dmg = Math.round(atk * mult * r.k * 0.6); // 유저끼리는 60%
       let qhp = this.getHp(q, now) - dmg;
       const qh = this.hp.get(q.id);
       qh.hit = now;
       if (qhp <= 0) { // 처치!
-        const lost = Math.floor(q.gold * 0.05), pts = D.KILL_POINTS + Math.max(0, q.sword.level - p.sword.level) * 2;
+        const lost = Math.floor(q.gold * 0.05), pts = D.KILL_POINTS + Math.max(0, D.equippedOf(q).lv - eq.lv) * 2;
         q.gold -= lost;
         q.pvp.deaths++;
         p.pvp.kills++;
@@ -487,11 +572,11 @@ export class Island extends DurableObject {
     Object.assign(h, { hp, at: now });
     if (gold) this.income(p, gold);
     if (changed) { this.save(p); this.sendState(ws, p); }
-    this.send(ws, { t: 'hit', s: slot, targets: results, taken, hp: Math.round(hp), max, gold });
+    this.send(ws, { t: 'hit', s: slot, targets: results, taken, hp: Math.round(hp), max, gold, heal: !!sk.heal });
     if (dead) { this.send(ws, { t: 'dead', ...dead }); this.relay(ws, a); }
     const upd = results.filter((r) => r.hp !== undefined).map((r) => ({ id: r.id, hp: r.hp, dead: r.dead, max: r.max }));
     if (upd.length) this.toIsland({ t: 'mon', list: upd }, ws);
-    this.toIsland({ t: 'fx', id: 'p' + a.slot, s: slot }, ws);
+    this.toIsland(fx, ws);
     if (changed) this.broadcastSlots();
   }
 

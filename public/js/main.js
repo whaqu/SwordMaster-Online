@@ -95,8 +95,13 @@ $('#btnSettings').onclick = openSettings;
 
 // ── 시작 화면 (작업실을 배경으로 천천히 보여 주고, 로그인 카드) ──
 app.workshop = createWorkshop(renderer, settings, controls, {
-  onHammer: enhance, onSubmit: submit, onDoor: goIsland, onShop: shop, onDex: openDex, toast, hint,
+  onHammer: enhance, onDex: openDex, toast, hint,
+  onPlace: (u, to, extra) => app.net.send({ t: 'place', u, to, ...extra }),
+  onBell: () => { if (!app.busy) { app.busy = true; app.net.send({ t: 'bell' }); } },
+  onBuy: (src, i) => app.net.send({ t: 'buy', src, i }),
+  onRepay: () => { const amt = Math.min(app.me.debt, app.me.gold, Math.max(10000, Math.ceil(app.me.debt * 0.1))); if (amt > 0) app.net.send({ t: 'repay', amount: amt }); else toast('골드가 없습니다', 'warn', 'err'); },
   onGaze: () => app.net.send({ t: 'gaze' }),
+  onDoor: (u) => { if (u) app.net.send({ t: 'equip', u }); goIsland(); },
 });
 app.workshop.scene.environment = envMap;
 app.workshop.scene.environmentIntensity = 0.35;
@@ -159,7 +164,7 @@ function stopGame(html) {
 }
 
 // ── 서버 메시지 ──
-const OUT = { destroy: ['파괴!', 'bad'], damage: ['손상… -1', 'warn'], keep: ['유지', ''], success: ['성공! +1', 'good'], great: ['대성공!! +2', 'great'] };
+const OUT = { destroy: ['파괴!', 'bad'], damage: ['손상… -1', 'warn'], keep: ['유지', ''], success: ['성공! +1', 'good'], great: ['대성공!! +2', 'great'], awaken: ['각성!', 'great'] };
 function onMsg(m) {
   switch (m.t) {
     case 'auth_fail': showLogin(m.msg); break;
@@ -173,19 +178,20 @@ function onMsg(m) {
     case 'enhance': onEnhance(m); break;
     case 'submit':
       app.workshop.playSubmit(m);
-      toast(`상납 +${fmt(m.value)}G`, '', 'submit');
-      if (m.clear) toast(`납품 목표 달성! 보상 ${fmt(m.reward)}G`, 'great');
+      if (m.clear) toast(`상납 성공! ${m.count}자루 ${fmt(m.value)}G · 넘친 ${fmt(m.reward)}G를 받았습니다`, 'great', 'submit');
       failToast(m);
       app.busy = false;
       flushState();
       break;
+    case 'thrown': app.workshop.playThrown(m.us); toast(`창문 너머에서 기본검 ${m.us.length}자루가 던져졌습니다`, '', 'thrown'); break;
+    case 'bought': app.workshop.playBought(m.us); break;
     case 'oracle':
       app.workshop.setOracle(m.outcome);
       toast(`🔮 구슬 속에 비친 다음 망치질: 「${D.OUTCOME_NAME[m.outcome]}」`, { destroy: 'bad', damage: 'warn', great: 'great', success: 'good' }[m.outcome] || '');
       break;
     case 'feed': feed(m.text); break;
     case 'toast': toast(m.msg); break;
-    case 'err': toast(m.msg, 'warn', 'err'); app.busy = false; flushState(); break;
+    case 'err': toast(m.msg, 'warn', 'err'); app.busy = false; flushState(); app.workshop.resync(); break;
     case 'full': stopGame('섬이 가득 찼습니다 (24/24). 잠시 후 다시 접속해 주세요.'); break;
     case 'dup': stopGame('다른 기기에서 같은 아이디로 로그인해서<br>이 기기는 로그아웃되었습니다.'); break;
     case 'stop': stopGame('개발자 도구가 감지되어 게임을 저장하고 중지했습니다.<br>개발자 도구를 닫고 새로고침해 주세요.'); break;
@@ -205,13 +211,16 @@ function applyState(me) {
 function flushState() { if (app.pending) { const p = app.pending; app.pending = null; applyState(p); } }
 function failToast(m) {
   if (!m.fail) return;
-  toast(`납품 실패 ✕ — ${fmt(m.short)}G 부족`, 'bad');
+  toast(`상납 실패 ✕ — 요구 가치보다 ${fmt(m.short)}G 모자랍니다`, 'bad');
   if (m.debt) toast(`실패 3회! 빚 ${fmt(m.debt)}G가 생겼습니다`, 'bad');
 }
 async function onEnhance(m) {
   await app.workshop.playEnhance(m);
   const [txt, cls] = OUT[m.outcome];
-  toast(txt, cls, 'enhance');
+  const gain = m.after && m.before.id !== 'base' ? m.after.lv - m.before.lv : 0;
+  toast(m.outcome === 'awaken' ? `각성! ${D.SWORD_BY_ID[m.after.id].name} (${D.GRADES[D.SWORD_BY_ID[m.after.id].grade].name})` : gain > 1 ? `${txt.split('!')[0]}! +${gain}` : txt, m.outcome === 'awaken' ? 'great' : cls, 'enhance');
+  if (m.saved) toast(`${m.saved}이(가) 막아 냈습니다`, 'good', 'saved');
+  if (m.divineStart) toast('🌈 신내림! 10초 동안 파괴 없음 · 성공 시 +2~4단', 'great', 'divine');
   if (m.newDex) toast(`도감 등록: ${D.SWORD_BY_ID[m.newDex].name}`, 'great');
   failToast(m);
   app.busy = false;
@@ -221,32 +230,20 @@ async function onEnhance(m) {
 // ── 작업실 행동 (작업실 물체에서 호출) ──
 function enhance() {
   if (app.busy || !app.me || app.stopped) return;
-  const s = app.me.sword;
-  if (s.level >= D.MAX_LEVEL) return toast('이미 최대 강화입니다');
-  if (app.me.gold < D.enhanceCost(s.level, app.me.debt)) return toast('골드가 부족합니다 · 섬에서 사냥하거나 상납해 보세요', 'warn');
+  const s = app.me.swords.find((x) => x.loc === 'anvil');
+  if (!s) return toast('강화대에 검이 없습니다', 'warn', 'err');
+  if (s.lv >= D.MAX_LEVEL) return toast('이미 최대 강화입니다', '', 'err');
   app.busy = true;
   app.net.send({ t: 'enhance' });
 }
-function submit() {
-  if (app.busy || !app.me || app.stopped) return;
-  app.busy = true;
-  app.net.send({ t: 'submit' });
-}
-function shop(it) {
-  if (!app.me) return;
-  if (it.repay) {
-    if (!app.me.debt) return toast('갚을 빚이 없습니다');
-    const amt = Math.min(app.me.debt, app.me.gold, Math.max(10000, Math.ceil(app.me.debt * 0.1)));
-    if (amt <= 0) return toast('골드가 없습니다', 'warn');
-    return app.net.send({ t: 'repay', amount: amt });
-  }
-  app.net.send({ t: 'buy', item: it.item, n: it.n });
-}
 function openDex() {
-  const have = new Set(app.me?.dex || []);
-  modal(`<h3>도감 ${have.size} / ${D.SWORDS.length}</h3><div class="dex">${D.SWORDS.map((s) => have.has(s.id)
-    ? `<div class="got"><b>${esc(s.name)}</b><small>+${s.min}~${s.max} · ${D.ELEMENTS[s.el].name}</small></div>`
-    : `<div><b>???</b><small>+${s.min}~${s.max}</small></div>`).join('')}</div>`);
+  const dex = app.me?.dex || {}, all = [...D.SWORDS, ...D.PREMIUM], n = all.filter((s) => dex[s.id] !== undefined).length;
+  modal(`<h3>도감 ${n} / ${all.length}</h3><div class="dex">${all.map((s) => {
+    const g = D.GRADES[s.grade];
+    return dex[s.id] !== undefined
+      ? `<div class="got" style="border-color:${g.color}"><b style="color:${g.color}">${esc(s.name)}</b><small>${g.name} · ${D.ELEMENTS[s.el].name} · 최고 +${dex[s.id]}</small></div>`
+      : `<div><b>???</b><small>${g.name}</small></div>`;
+  }).join('')}</div>`);
 }
 function openSettings() {
   const b = modal(`<h3>설정</h3>
@@ -328,7 +325,10 @@ function frame(now) {
   if (need || !settings.balance) { draw(c.scene, c.camera); fN++; }
   fAcc += dt;
   if (fAcc >= 0.5) {
-    $('#clock').textContent = D.dayLabel(Date.now() + app.timeOffset); if (settings.showFps) $('#fps').textContent = `${Math.round(fN / fAcc)} FPS${settings.balance ? ' · 밸런스' : ''}`; fAcc = 0; fN = 0; }
+    const sn = Date.now() + app.timeOffset, day = D.gameDay(sn);
+    $('#clock').textContent = D.dayLabel(sn);
+    if (app.me && day !== app.me.day && !app.dayAsked) { app.dayAsked = true; app.net.send({ t: 'day' }); setTimeout(() => (app.dayAsked = false), 3000); } // 날이 바뀜 → 새 기본검·상점·사신
+    if (settings.showFps) $('#fps').textContent = `${Math.round(fN / fAcc)} FPS${settings.balance ? ' · 밸런스' : ''}`; fAcc = 0; fN = 0; }
 }
 document.addEventListener('visibilitychange', () => app.workshop?.invalidate());
 
