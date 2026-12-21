@@ -132,10 +132,11 @@ export function awaken(rnd) {
 // 강화 확률(%). +0 기준 영상 수치(손상 12.5 / 유지 20.8 / 성공 58.4 / 대성공 8.3)에서 시작
 // 신내림 중에는 파괴가 유지로 바뀐다
 export function odds(level, divine = false) {
-  let destroy = level < 3 ? 0 : Math.min(35, (level - 2) * 1.3);
-  const damage = level < 1 ? 12.5 : Math.max(6, 12.5 - level * 0.15);
-  const great = Math.max(3, 8.3 - level * 0.17);
-  let keep = Math.max(10, 20.8 - level * 0.15);
+  // 난이도 상향: 강화가 오를수록 파괴·손상이 가파르게 늘고, 대성공은 드물어진다
+  let destroy = level < 2 ? 0 : Math.min(45, Math.pow(level - 1, 1.35) * 1.1);
+  const damage = level < 1 ? 12.5 : Math.min(24, 12.5 + level * 0.4);
+  const great = Math.max(1, 8.3 - level * 0.35);
+  let keep = Math.max(8, 20.8 - level * 0.5);
   if (divine) { keep += destroy; destroy = 0; }
   const success = 100 - destroy - damage - keep - great;
   const r = (v) => Math.round(v * 10) / 10;
