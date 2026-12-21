@@ -229,7 +229,7 @@ export function createWorkshop(renderer, settings, controls, hooks) {
     if (!s) { g.fillStyle = '#f6ecda'; g.font = 'bold 48px sans-serif'; g.textAlign = 'center'; g.fillText('강화대가 비어 있습니다', w / 2, h / 2 - 20); g.font = '28px sans-serif'; g.fillStyle = '#e8dcc4'; g.fillText('바닥의 검을 [E]로 주워 강화대에 올려 두세요', w / 2, h / 2 + 30); return; }
     const def = D.SWORD_BY_ID[s.id], grade = D.GRADES[def.grade];
     g.fillStyle = s.id === 'base' ? '#f6ecda' : grade.color;
-    g.font = 'bold 60px sans-serif'; g.textAlign = 'left'; g.fillText(def.name, 50, 96);
+    g.font = `bold ${D.swordName(s).length > 9 ? 48 : 60}px sans-serif`; g.textAlign = 'left'; g.fillText(D.swordName(s), 50, 96);
     g.fillStyle = '#f6ecda'; g.textAlign = 'right'; g.fillText(s.id === 'base' ? '' : '+' + s.lv, w - 50, 96);
     g.font = '26px sans-serif'; g.textAlign = 'left'; g.fillStyle = '#e8dcc4'; g.fillText(s.id === 'base' ? '종류 없음' : `${grade.name} · 상납 가치`, 52, 150);
     g.font = 'bold 70px sans-serif'; g.textAlign = 'right'; g.fillStyle = '#f6ecda';
@@ -620,7 +620,7 @@ export function createWorkshop(renderer, settings, controls, hooks) {
 
   // ── 상호작용 대상 (바라보는 방향 + 거리) ──
   const P = (x, y, z) => new THREE.Vector3(x, y, z);
-  const sv = (s) => `${D.SWORD_BY_ID[s.id].name}${s.id === 'base' ? '' : ' +' + s.lv}`;
+  const sv = (s) => `${D.swordName(s)}${s.id === 'base' ? '' : ' +' + s.lv}`;
   const carried = () => carry && objs.get(carry)?.s;
   function itemsNow() {
     const list = [];

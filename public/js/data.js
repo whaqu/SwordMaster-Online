@@ -106,6 +106,20 @@ export const PREMIUM = [
   { id: 'x04', name: '홍련 업화검', shape: 'curved', el: 'fire', base: 9300, grade: 'mythic', premium: true, skills: ['홍련참', '업화 관통', '화염 연옥', '홍련 개화'] },
   { id: 'x05', name: '빙결 여제의 세검', shape: 'rapier', el: 'ice', base: 9100, grade: 'mythic', premium: true, skills: ['빙화참', '서릿발 관통', '빙결 결계', '여제의 겨울'] },
 ];
+// 이름 성장: 종류(무기)는 그대로, 강화 단계(+0 / +5 / +10 / +15 / +20 / +25)마다 이름이 바뀐다
+const NAME_STAGES = {
+  s01: ['낡은 검', '다시 벼린 검', '단단한 강철검', '명장의 장검', '이름난 명검', '전설의 명검'],
+  s02: ['녹슨 단검', '녹을 벗긴 단검', '날 선 단검', '은빛 단검', '명장의 단검', '전설의 단검'],
+  s03: ['다듬은 검', '잘 벼린 검', '푸른 강철검', '명장의 검', '이름난 보검', '전설의 보검'],
+  s05: ['쓸 만한 철검', '튼튼한 철검', '정련된 강철검', '명장의 철검', '이름난 철검', '전설의 철검'],
+  s06: ['무덤지기의 삽', '날 세운 삽', '망자의 삽', '묘지기의 낫삽', '저승의 삽', '전설의 망자 삽'],
+};
+const TITLE = ['', '', ' · 명품', ' · 명검', ' · 보검', ' · 신검'];
+export function swordName(s) {
+  const def = SWORD_BY_ID[s.id] || BASE_SWORD, st = Math.min(5, Math.floor((s.lv || 0) / 5));
+  if (def.id === 'base') return def.name;
+  return NAME_STAGES[def.id] ? NAME_STAGES[def.id][st] : def.name + TITLE[st];
+}
 export const SWORD_BY_ID = Object.fromEntries([BASE_SWORD, ...SWORDS, ...PREMIUM].map((s) => [s.id, s]));
 // 각성: 등급 가중치로 30종 중 하나
 export function awaken(rnd) {
