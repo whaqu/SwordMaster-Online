@@ -315,7 +315,7 @@ export class Island extends DurableObject {
     p.swords = p.swords.filter((x) => x.loc !== 'altar');
     if (list.some((x) => x.u === p.equip)) p.equip = null;
     if (value >= p.quota) {
-      const reward = value - p.quota;
+      const reward = Math.floor((value - p.quota) * 0.3); // 넘친 가치의 30%만 골드로
       this.income(p, reward);
       Object.assign(res, { clear: true, reward, round: p.round });
       p.round++;

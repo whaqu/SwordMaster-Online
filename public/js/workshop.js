@@ -332,7 +332,7 @@ export function createWorkshop(renderer, settings, controls, hooks) {
     g.fillText(fmt(m.quota), w - 24, 60);
     g.fillStyle = val >= m.quota ? '#9be8a8' : '#ffd98a'; g.fillText(fmt(val), w - 24, 120);
     g.fillStyle = '#e8dcc4'; g.fillText(`${on.length} / ${D.ALTAR_CAP}자루`, w - 24, 180);
-    g.font = '20px sans-serif'; g.textAlign = 'center'; g.fillStyle = '#cdbfa6'; g.fillText('검을 올리고 종을 울리면 상납 · 넘친 가치는 골드로', w / 2, 232);
+    g.font = '20px sans-serif'; g.textAlign = 'center'; g.fillStyle = '#cdbfa6'; g.fillText('검을 올리고 종을 울리면 상납 · 넘친 가치의 30%를 골드로', w / 2, 232);
   });
   const quotaMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.375), new THREE.MeshBasicMaterial({ map: quotaB.t, toneMapped: false }));
   quotaMesh.position.set(WX + 0.865, 0.72, 0);
