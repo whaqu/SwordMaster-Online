@@ -6,6 +6,9 @@
 import * as THREE from 'three';
 import * as D from './data.js';
 import { buildSword, disposeObject } from './sword.js';
+import * as NAT from './nature.js';
+import { buildHuman, animateHuman } from './avatar.js';
+import { createFx } from './fx.js';
 
 const TAU = Math.PI * 2, N = D.WORLD.slots, R = D.WORLD.islandR, HR = D.WORLD.houseR, AR = D.ARENA;
 const v3 = new THREE.Vector3(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion();
@@ -71,11 +74,26 @@ const mat = (k, o) => (MAT[k] ||= new THREE.MeshStandardMaterial(o));
 function monMesh(type) {
   const g = new THREE.Group(), box = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); g.add(b); return b; };
   const eye = mat('eye', { color: 0xff3030, emissive: 0xff2020, emissiveIntensity: 2 });
-  if (type === 'slime') {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.7, 18, 12), mat('slime', { color: 0x5fd36a, roughness: 0.2, transparent: true, opacity: 0.85 }));
-    b.scale.y = 0.7; b.position.y = 0.5; g.add(b);
-    const se = mat('slimeEye', { color: 0x102010 });
-    box(0.1, 0.12, 0.05, se, -0.18, 0.62, -0.62); box(0.1, 0.12, 0.05, se, 0.18, 0.62, -0.62);
+  if (type === 'skel') {
+    const bone = mat('bone', { color: 0xd9d2bd, roughness: 0.8 }), dk = mat('boneDk', { color: 0x1a1612, roughness: 1 }), rag = mat('rag', { color: 0x4a3a2c, roughness: 1, side: THREE.DoubleSide });
+    const rust = mat('rust', { color: 0x7d6a58, roughness: 0.55, metalness: 0.7 }), wd = mat('skW', { color: 0x5a3d26, roughness: 0.9 });
+    const sk = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), bone); sk.position.set(0, 1.78, 0); sk.scale.set(0.95, 1.05, 1.05); g.add(sk);
+    box(0.24, 0.12, 0.2, bone, 0, 1.62, -0.04);
+    box(0.08, 0.1, 0.05, dk, -0.09, 1.8, -0.2); box(0.08, 0.1, 0.05, dk, 0.09, 1.8, -0.2);
+    box(0.045, 0.05, 0.04, eye, -0.09, 1.8, -0.215); box(0.045, 0.05, 0.04, eye, 0.09, 1.8, -0.215);
+    box(0.05, 0.08, 0.04, dk, 0, 1.7, -0.22);
+    box(0.06, 0.55, 0.06, bone, 0, 1.25, 0.04);
+    for (let i = 0; i < 4; i++) { box(0.5 - i * 0.04, 0.045, 0.2, bone, 0, 1.5 - i * 0.12, -0.02); box(0.04, 0.05, 0.22, bone, -0.22 + i * 0.01, 1.5 - i * 0.12, -0.02); box(0.04, 0.05, 0.22, bone, 0.22 - i * 0.01, 1.5 - i * 0.12, -0.02); }
+    box(0.34, 0.14, 0.2, bone, 0, 0.88, 0);
+    for (const x of [-1, 1]) {
+      box(0.07, 0.38, 0.07, bone, x * 0.3, 1.28, -0.04); box(0.065, 0.36, 0.065, bone, x * 0.33, 0.95, -0.1);
+      box(0.075, 0.42, 0.075, bone, x * 0.12, 0.62, 0); box(0.07, 0.42, 0.07, bone, x * 0.12, 0.2, 0.02); box(0.1, 0.05, 0.2, bone, x * 0.12, 0.03, -0.05);
+      box(0.12, 0.1, 0.12, bone, x * 0.3, 1.5, -0.02);
+    }
+    const bl = box(0.07, 0.95, 0.025, rust, -0.34, 0.95, -0.42); bl.rotation.x = 0.25; box(0.2, 0.04, 0.05, wd, -0.34, 0.5, -0.36);
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 14), wd); sh.rotation.x = Math.PI / 2; sh.position.set(0.4, 1.0, -0.2); g.add(sh);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.025, 6, 16), rust); rim.position.set(0.4, 1.0, -0.24); g.add(rim);
+    const cl = box(0.46, 0.5, 0.02, rag, 0, 0.62, 0.12); cl.rotation.x = 0.06;
   } else if (type === 'wolf') {
     const fur = mat('wolf', { color: 0x6d6f74, roughness: 1 });
     box(0.55, 0.6, 1.5, fur, 0, 0.75, 0); box(0.5, 0.45, 0.45, fur, 0, 0.9, -0.9).rotation.x = 0.2;
@@ -230,7 +248,9 @@ export function createIsland(renderer, settings, ctx) {
   }
   tg.setAttribute('color', new THREE.BufferAttribute(tcol, 3));
   tg.computeVertexNormals();
-  const terrain = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  const gTex = NAT.groundTexture(72, Math.min(8, renderer.capabilities.getMaxAnisotropy())), tm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, map: gTex, bumpMap: B ? null : gTex, bumpScale: 1.5 });
+  tm.color.setScalar(1.45);
+  const terrain = new THREE.Mesh(tg, tm);
   terrain.receiveShadow = !B;
   scene.add(terrain);
 
@@ -243,38 +263,36 @@ export function createIsland(renderer, settings, ctx) {
     }
     return null;
   };
+  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const leafTex = NAT.leafTexture(aniso), needleTex = NAT.needleTexture(aniso), barkTex = NAT.barkTexture(aniso), blobTex = NAT.blobTexture();
   const pineN = B ? 110 : 260, leafN = B ? 60 : 160;
-  const trunks = inst(new THREE.CylinderGeometry(0.22, 0.34, 2.2, 6), std(0x5e4028), pineN + leafN);
-  const pineL = [[1.9, 2.6, 2.4], [1.5, 2.2, 3.7], [1.0, 1.8, 4.8]].map(([rad, hh, y]) => ({ y, im: inst(new THREE.ConeGeometry(rad, hh, B ? 7 : 9), std(0xffffff, { flatShading: true }), pineN) }));
-  const leaf = inst(new THREE.IcosahedronGeometry(2.1, 1), std(0xffffff, { flatShading: true }), leafN);
-  let ti = 0, pi = 0, li = 0;
+  const trunks = inst(NAT.trunkGeometry(3.4, 0.26), std(0x7a5636, { map: barkTex, roughness: 1 }), pineN + leafN);
+  const cardM = (map) => std(0xffffff, { map, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85 });
+  const pines = inst(NAT.conifer(7.6), cardM(needleTex), pineN);
+  const leaf = inst(NAT.broadleafCrown(B ? 14 : 28, 2.4), cardM(leafTex), leafN);
+  const shade = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), pineN + leafN + 300);
+  scene.add(shade);
+  let ti = 0, pi = 0, li = 0, shi = 0;
   for (let i = 0; i < pineN + leafN; i++) {
     const p = spot(AR.outer + 6, R - 10);
     if (!p) continue;
-    const [x, z] = p, y = hAt(x, z), s = 0.8 + rnd() * 0.7, ry = rnd() * TAU;
-    put(trunks, ti++, x, y + 1.1 * s, z, ry, s);
-    if (i < pineN) { pineL.forEach((L) => { put(L.im, pi, x, y + L.y * s, z, ry, s); L.im.setColorAt(pi, tmp.setHSL(0.33 + rnd() * 0.05, 0.45, 0.2 + rnd() * 0.08)); }); pi++; }
-    else { put(leaf, li, x, y + 3.6 * s, z, ry, s * 1.1, s * 0.95, s * 1.1); leaf.setColorAt(li++, rnd() < 0.12 ? tmp.setHSL(0.07 + rnd() * 0.04, 0.7, 0.45) : tmp.setHSL(0.24 + rnd() * 0.08, 0.5, 0.32 + rnd() * 0.1)); }
+    const [x, z] = p, y = hAt(x, z), s = 0.8 + rnd() * 0.7, ry = rnd() * TAU, isPine = i < pineN;
+    put(trunks, ti++, x, y, z, ry, s * (isPine ? 0.8 : 1), s * (isPine ? 1.5 : 1), s * (isPine ? 0.8 : 1));
+    put(shade, shi++, x, y + 0.05, z, 0, s * 6.5, 1, s * 6.5);
+    if (isPine) { put(pines, pi, x, y, z, ry, s * 1.1, s, s * 1.1); pines.setColorAt(pi++, tmp.setHSL(0.33 + rnd() * 0.06, 0.38, 0.4 + rnd() * 0.16)); }
+    else { put(leaf, li, x, y + 3.5 * s, z, ry, s, s * 0.95, s); leaf.setColorAt(li++, rnd() < 0.12 ? tmp.setHSL(0.07 + rnd() * 0.04, 0.75, 0.55) : tmp.setHSL(0.22 + rnd() * 0.1, 0.5, 0.5 + rnd() * 0.14)); }
   }
-  trunks.count = ti; pineL.forEach((L) => (L.im.count = pi)); leaf.count = li;
-  const bushN = B ? 100 : 300, bushes = inst(new THREE.IcosahedronGeometry(0.8, 0), std(0xffffff, { flatShading: true }), bushN);
+  trunks.count = ti; pines.count = pi; leaf.count = li;
+  const bushN = B ? 100 : 300, bushes = inst(NAT.broadleafCrown(B ? 7 : 11, 0.85), cardM(leafTex), bushN);
   let bi = 0;
-  for (let i = 0; i < bushN; i++) { const p = spot(AR.outer + 4, R - 9); if (!p) continue; const s = 0.6 + rnd() * 0.8; put(bushes, bi, p[0], hAt(p[0], p[1]) + 0.3 * s, p[1], rnd() * TAU, s * 1.2, s * 0.8, s); bushes.setColorAt(bi++, tmp.setHSL(0.27 + rnd() * 0.06, 0.45, 0.24 + rnd() * 0.08)); }
-  bushes.count = bi;
-  const rockN = B ? 40 : 90, rocks = inst(new THREE.DodecahedronGeometry(1, 0), std(0x8b867e, { flatShading: true }), rockN);
+  for (let i = 0; i < bushN; i++) { const p = spot(AR.outer + 4, R - 9); if (!p) continue; const s = 0.7 + rnd() * 0.9; put(bushes, bi, p[0], hAt(p[0], p[1]) + 0.55 * s, p[1], rnd() * TAU, s, s * 0.8, s); put(shade, shi++, p[0], hAt(p[0], p[1]) + 0.05, p[1], 0, s * 2.6, 1, s * 2.6); bushes.setColorAt(bi++, tmp.setHSL(0.24 + rnd() * 0.1, 0.5, 0.45 + rnd() * 0.15)); }
+  bushes.count = bi; shade.count = shi;
+  const rockN = B ? 40 : 90, rocks = inst(NAT.rockGeometry(3), std(0x8a8680, { vertexColors: true, roughness: 1 }), rockN);
   let ri = 0;
   for (let i = 0; i < rockN; i++) { const g = i < rockN / 2, p = spot(g ? 32 : AR.outer + 4, g ? 48 : R - 8); if (!p) continue; const s = 0.5 + rnd() * (g ? 2 : 1); put(rocks, ri++, p[0], hAt(p[0], p[1]) + 0.2 * s, p[1], rnd() * TAU, s * 1.3, s, s * 1.1, rnd() * 0.5); }
   rocks.count = ri;
-  // 풀 (바람에 흔들림)
-  const grassN = B ? 2500 : 9000, gGeo = new THREE.BufferGeometry(), gp = [], gc = [];
-  for (let k = 0; k < 3; k++) {
-    const a = (k / 3) * Math.PI, cx = Math.cos(a) * 0.08, cz = Math.sin(a) * 0.08;
-    gp.push(-cx, 0, -cz, cx, 0, cz, cx * 0.2, 0.55 + k * 0.08, cz * 0.2);
-    gc.push(0.12, 0.25, 0.08, 0.12, 0.25, 0.08, 0.45, 0.7, 0.25);
-  }
-  gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
-  gGeo.setAttribute('color', new THREE.Float32BufferAttribute(gc, 3));
-  gGeo.computeVertexNormals();
+  // 풀 다발 (바람에 흔들림)
+  const grassN = B ? 2500 : 9000, gGeo = NAT.grassTuft(B ? 3 : 6);
   const grassM = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const windU = { value: 0 };
   if (!B) grassM.onBeforeCompile = (sh) => {
@@ -283,7 +301,7 @@ export function createIsland(renderer, settings, ctx) {
   };
   const grass = inst(gGeo, grassM, grassN, false);
   let gi = 0;
-  for (let i = 0; i < grassN; i++) { const p = spot(AR.outer + 3, R - 9); if (!p) continue; const s = 0.7 + rnd() * 0.9; put(grass, gi++, p[0], hAt(p[0], p[1]) - 0.02, p[1], rnd() * TAU, s, s * (0.8 + rnd() * 0.6), s); }
+  for (let i = 0; i < grassN; i++) { const p = spot(AR.outer + 3, R - 9); if (!p) continue; const s = 0.8 + rnd() * 1.0; put(grass, gi, p[0], hAt(p[0], p[1]) - 0.02, p[1], rnd() * TAU, s, s * (0.8 + rnd() * 0.7), s); grass.setColorAt(gi++, tmp.setScalar(0.75 + rnd() * 0.5)); }
   grass.count = gi;
   const flowerN = B ? 300 : 900, flowers = inst(new THREE.IcosahedronGeometry(0.13, 0), std(0xffffff, { roughness: 0.6 }), flowerN, false);
   const FC = [0xff6b8a, 0xffe14a, 0xffffff, 0xb48cff, 0xff9a3a];
@@ -462,19 +480,16 @@ export function createIsland(renderer, settings, ctx) {
   camera.add(vmLight);
 
   // ── 다른 대장장이 ──
-  const others = new Map(), capG = new THREE.CapsuleGeometry(0.4, 1.0, 4, 10), headG = new THREE.SphereGeometry(0.28, 14, 10), capeG = new THREE.PlaneGeometry(0.8, 1.2);
+  const others = new Map();
   function addOther(p) {
     removeOther(p.id);
-    const g = new THREE.Group(), col = new THREE.Color().setHSL((p.slot * 0.137) % 1, 0.55, 0.45);
-    const body = new THREE.Mesh(capG, std(col, { roughness: 0.7 })); body.position.y = 0.9; body.castShadow = !B; g.add(body);
-    const head = new THREE.Mesh(headG, std(0xe0b090)); head.position.y = 1.75; g.add(head);
-    const cape = new THREE.Mesh(capeG, std(col.clone().multiplyScalar(0.5), { side: THREE.DoubleSide })); cape.position.set(0, 1.0, 0.42); cape.rotation.x = 0.1; g.add(cape);
+    const h = buildHuman(p.slot || 0, B), g = h.g;
     const lb = label(`Lv.${p.lv || 1} ${p.name} +${p.sword?.lv ?? 0}`, '#fff', 3.4); lb.position.y = 2.55; g.add(lb);
     const bar = hpBar(1.2); bar.position.y = 2.25; bar.userData.set((p.hp || 1) / (p.max || 1)); g.add(bar);
-    const sw = buildSword(p.sword, { balance: B }); sw.scale.setScalar(0.6); sw.position.set(0.5, 0.9, -0.1); sw.rotation.x = -0.6; g.add(sw);
+    const sw = buildSword(p.sword, { balance: B }); sw.scale.setScalar(0.55); sw.position.set(0, -0.3, -0.02); sw.rotation.x = -Math.PI / 2; h.holdR.add(sw);
     g.position.set(p.x, hAt(p.x, p.z), p.z); g.rotation.y = p.ry;
     scene.add(g);
-    others.set(p.id, { g, sw, bar, tx: p.x, tz: p.z, ry: p.ry, swing: 0 });
+    others.set(p.id, { g, h, sw, bar, tx: p.x, tz: p.z, ry: p.ry, swing: 0, spd: 0, ph: 0 });
   }
   function removeOther(id) { const o = others.get(id); if (o) { scene.remove(o.g); disposeObject(o.g); others.delete(id); } }
 
@@ -540,6 +555,7 @@ export function createIsland(renderer, settings, ctx) {
   }
   const hurtFx = () => { $('#hurtFx').classList.add('on'); setTimeout(() => $('#hurtFx').classList.remove('on'), 180); };
 
+  let fxAlt = false;
   function useSkill(i) {
     if (!active || me.dead > 0) return;
     const sk = skills[i], now = performance.now() / 1000;
@@ -551,6 +567,7 @@ export function createIsland(renderer, settings, ctx) {
     }
     cdUntil[i] = now + sk.cd;
     swingT = 0.25;
+    fxs.play(sk.vfx, { x: me.x, y: groundY(me.x, me.z), z: me.z, yaw: me.yaw, tier: sk.tier || 0, grand: sk.grand, color: elCol(sk), range: sk.range, aoe: sk.aoe, alt: (fxAlt = !fxAlt) });
     ctx.net.send({ t: 'attack', s: i, target: target?.id, x: r2(me.x), y: 0, z: r2(me.z), ry: r2(me.yaw) });
     last.x = me.x; last.z = me.z; last.ry = me.yaw;
   }
@@ -602,6 +619,31 @@ export function createIsland(renderer, settings, ctx) {
     gateLights.forEach((L, i) => (L.intensity = (6 + Math.sin(t * 9 + i) * 1.2) * (0.3 + k.night * 0.7)));
   }
 
+  // ── 분위기: 밤엔 반딧불, 낮엔 흩날리는 꽃잎 ──
+  const MN = B ? 0 : 130, seeds = Array.from({ length: MN }, () => ({ a: rnd() * TAU, d: 3 + rnd() * 26, y: rnd(), s: rnd() * 6.28, v: 0.3 + rnd() * 0.7 }));
+  const mkPts = (col, size, add) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(MN * 3), 3));
+    const m = new THREE.Points(g, new THREE.PointsMaterial({ map: blobTex, color: col, size, transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    m.frustumCulled = false; scene.add(m); return m;
+  };
+  const fire = MN ? mkPts(0xd4ff6a, 0.5, true) : null, petal = MN ? mkPts(0xffd0dc, 0.2, false) : null;
+  function mood(t) {
+    if (!MN) return;
+    const night = skyU.uNight.value, gy = camera.position.y - 1.7;
+    fire.visible = night > 0.08; petal.visible = night < 0.9;
+    fire.material.opacity = Math.min(1, night * 1.2); petal.material.opacity = (1 - night) * 0.85;
+    const fp = fire.geometry.attributes.position, pp = petal.geometry.attributes.position;
+    for (let i = 0; i < MN; i++) {
+      const o = seeds[i], a = o.a + Math.sin(t * 0.15 * o.v + o.s) * 0.5, x = me.x + Math.cos(a) * o.d, z = me.z + Math.sin(a) * o.d;
+      if (fire.visible) fp.setXYZ(i, x + Math.sin(t * o.v + o.s) * 0.6, gy + 0.4 + o.y * 3 + Math.sin(t * 1.3 * o.v + o.s) * 0.4, z + Math.cos(t * o.v * 0.8 + o.s) * 0.6);
+      if (petal.visible) pp.setXYZ(i, x + Math.sin(t * 0.7 + o.s) * 1.2, gy + 7 - ((t * 0.5 * o.v + o.s * 3) % 7), z + Math.cos(t * 0.6 + o.s) * 1.2);
+    }
+    fp.needsUpdate = pp.needsUpdate = true;
+  }
+
+  const fxs = createFx(scene, blobTex);
+  const elCol = (sk) => D.ELEMENTS[sk?.el || 'none']?.color ?? 0xcfd6e6;
+
   // ── 메인 업데이트 ──
   let sendT = 0, monT = 0, zone = '', lastHint;
   const last = { x: 0, z: 0, ry: 0 };
@@ -619,6 +661,7 @@ export function createIsland(renderer, settings, ctx) {
     camera.position.set(me.x, groundY(me.x, me.z) + 1.7 + bob, me.z);
     camera.rotation.set(me.pitch, me.yaw, 0);
     sky.position.copy(camera.position);
+    mood(t); fxs.update(dt);
     if (vm) {
       swingT = Math.max(0, swingT - dt);
       const k = swingT > 0 ? Math.sin((1 - swingT / 0.25) * Math.PI) : 0;
@@ -663,7 +706,7 @@ export function createIsland(renderer, settings, ctx) {
         m.mesh.position.set(m.d.x, m.baseY, m.d.z);
         m.mesh.traverse((c) => { c.castShadow = !B; });
         m.bar = hpBar();
-        m.bar.position.y = { slime: 1.4, wolf: 1.7, golem: 4.0, boss: 6.6 }[m.d.type];
+        m.bar.position.y = { skel: 2.3, wolf: 1.7, golem: 4.0, boss: 6.6 }[m.d.type];
         m.bar.visible = m.d.hp < m.d.max;
         m.bar.userData.set(m.d.hp / m.d.max);
         m.mesh.add(m.bar);
@@ -672,7 +715,7 @@ export function createIsland(renderer, settings, ctx) {
       if (!m.mesh) continue;
       m.mesh.visible = m.near && !m.d.dead;
       if (!m.mesh.visible) continue;
-      m.mesh.position.y = m.baseY + Math.abs(Math.sin(t * 2 + m.ph)) * (m.d.type === 'slime' ? 0.25 : 0.04);
+      m.mesh.position.y = m.baseY + Math.abs(Math.sin(t * 2 + m.ph)) * 0.03;
       if (d < 20) m.mesh.rotation.y = Math.atan2(-(me.x - m.d.x), -(me.z - m.d.z));
     }
 
@@ -698,8 +741,10 @@ export function createIsland(renderer, settings, ctx) {
       o.g.position.z += (o.tz - o.g.position.z) * k;
       o.g.position.y = groundY(o.g.position.x, o.g.position.z);
       o.g.rotation.y += angDiff(o.ry, o.g.rotation.y) * k;
+      const mvd = Math.hypot(o.tx - o.g.position.x, o.tz - o.g.position.z) / Math.max(dt, 0.001);
+      o.spd += (Math.min(6, mvd) - o.spd) * Math.min(1, dt * 6); o.ph += o.spd * dt * 1.7;
       o.swing = Math.max(0, o.swing - dt);
-      o.sw.rotation.x = -0.6 - Math.sin((o.swing / 0.3) * Math.PI) * 1.2;
+      animateHuman(o.h, t, o.spd, o.swing > 0 ? 1 - o.swing / 0.3 : 0, o.ph);
     }
 
     // 위치 전송: 섬에 3명 이상이면 초당 4회, 2명이면 2회, 혼자면 안 보냄
@@ -739,7 +784,7 @@ export function createIsland(renderer, settings, ctx) {
       case 'join': addOther(m.p); sendPos(); break;
       case 'leave': removeOther(m.id); break;
       case 'pos': { const o = others.get(m.id); if (o) { o.tx = m.x; o.tz = m.z; o.ry = m.ry; } break; }
-      case 'fx': { const o = others.get(m.id); if (o) o.swing = 0.3; break; }
+      case 'fx': { const o = others.get(m.id); if (o) { o.swing = 0.3; fxs.play(m.vfx, { x: o.g.position.x, y: o.g.position.y, z: o.g.position.z, yaw: o.g.rotation.y, tier: m.tier, grand: m.grand, color: D.ELEMENTS[m.el]?.color }); } break; }
       case 'mons': case 'mon': setMons(m.list); break;
       case 'hit':
         for (const r of m.targets) {
@@ -747,6 +792,7 @@ export function createIsland(renderer, settings, ctx) {
           let x, z;
           if (r.id.startsWith('p')) { const o = others.get(r.id); if (!o) continue; x = o.g.position.x; z = o.g.position.z; if (r.max) o.bar.userData.set(r.hp / r.max); }
           else { const mo = mons.get(r.id); if (!mo) continue; Object.assign(mo.d, { hp: r.hp, dead: r.dead }); setMons([mo.d]); x = mo.d.x; z = mo.d.z; }
+          fxs.hit(x, 1.3, z, r.crit);
           popup(x, 2, z, (r.crit ? '치명! ' : '') + r.dmg.toLocaleString('ko-KR'), r.crit ? 'crit' : '');
           if (r.dead) popup(x, 2.6, z, r.pts ? `처치! +${r.pts}점` : '처치', 'kill');
         }
@@ -801,5 +847,6 @@ export function createIsland(renderer, settings, ctx) {
       for (const k in MAT) delete MAT[k];
     },
     debugMe: me,
+    debug: { addOther, fxs, others, me },
   };
 }

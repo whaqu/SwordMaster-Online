@@ -267,8 +267,11 @@ export class Island extends DurableObject {
       if ((p.dex[s.id] ?? -1) < s.lv) { if (p.dex[s.id] === undefined) res.newDex = s.id; p.dex[s.id] = s.lv; }
       if (s.lv >= 20 && s.lv > before.lv) this.log(p.id, 'enhance', { before, after: res.after });
     }
+    const us = []; // 상납하면 기본검 3자루를 다시 던져 준다
+    for (let i = 0; i < D.DAILY_SWORDS; i++) { const s = this.dropSword(p, 'base'); if (s) us.push(s.u); }
     this.save(p);
     this.send(ws, res);
+    if (us.length) this.send(ws, { t: 'thrown', us });
     this.sendState(ws, p);
     this.broadcastSlots();
   }

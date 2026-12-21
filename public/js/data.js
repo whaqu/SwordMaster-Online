@@ -251,7 +251,7 @@ export function reaperFor(day) {
 
 // ── 섬 몬스터: 바깥(초원) → 안쪽(보스)으로 갈수록 강해짐 ──
 export const MONSTERS = {
-  slime: { name: '슬라임', hp: 40, atk: 4, gold: 10, drop: 0.02, rMin: 68, rMax: 82, count: 14, respawn: 15, radius: 0.7 },
+  skel: { name: '해골 병사', hp: 70, atk: 5, gold: 10, drop: 0.02, rMin: 68, rMax: 82, count: 14, respawn: 15, radius: 0.8 },
   wolf: { name: '회색 늑대', hp: 260, atk: 14, gold: 50, drop: 0.05, rMin: 51, rMax: 64, count: 10, respawn: 25, radius: 0.9 },
   golem: { name: '바위 골렘', hp: 1600, atk: 45, gold: 300, drop: 0.12, rMin: 33, rMax: 46, count: 6, respawn: 45, radius: 1.4 },
   boss: { name: '심연의 대장장이', hp: 60000, atk: 160, gold: 15000, drop: 1, rMin: 0, rMax: 0, count: 1, respawn: 600, radius: 3 },
