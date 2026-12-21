@@ -160,7 +160,7 @@ export function levelGain(outcome, divine, rnd) {
 }
 export const OUTCOME_NAME = { destroy: '파괴', damage: '손상', keep: '유지', success: '성공', great: '대성공', awaken: '각성' };
 
-export const swordValue = (s) => Math.round(SWORD_BY_ID[s.id].base * 1.5 ** s.lv);
+export const swordValue = (s) => Math.round(SWORD_BY_ID[s.id].base * 1.25 ** s.lv); // 고강화 가치 폭증 완화
 export const attackPower = (s) => Math.round((8 + SWORD_BY_ID[s.id].base / 100) * 1.18 ** s.lv);
 export const maxHp = (s) => 100 + s.lv * 20 + (SWORD_BY_ID[s.id].premium ? 150 : 0);
 
@@ -251,10 +251,10 @@ export function reaperFor(day) {
 
 // ── 섬 몬스터: 바깥(초원) → 안쪽(보스)으로 갈수록 강해짐 ──
 export const MONSTERS = {
-  slime: { name: '슬라임', hp: 40, atk: 4, gold: 25, drop: 0.02, rMin: 68, rMax: 82, count: 14, respawn: 15, radius: 0.7 },
-  wolf: { name: '회색 늑대', hp: 260, atk: 14, gold: 120, drop: 0.05, rMin: 51, rMax: 64, count: 10, respawn: 25, radius: 0.9 },
-  golem: { name: '바위 골렘', hp: 1600, atk: 45, gold: 700, drop: 0.12, rMin: 33, rMax: 46, count: 6, respawn: 45, radius: 1.4 },
-  boss: { name: '심연의 대장장이', hp: 60000, atk: 160, gold: 40000, drop: 1, rMin: 0, rMax: 0, count: 1, respawn: 600, radius: 3 },
+  slime: { name: '슬라임', hp: 40, atk: 4, gold: 10, drop: 0.02, rMin: 68, rMax: 82, count: 14, respawn: 15, radius: 0.7 },
+  wolf: { name: '회색 늑대', hp: 260, atk: 14, gold: 50, drop: 0.05, rMin: 51, rMax: 64, count: 10, respawn: 25, radius: 0.9 },
+  golem: { name: '바위 골렘', hp: 1600, atk: 45, gold: 300, drop: 0.12, rMin: 33, rMax: 46, count: 6, respawn: 45, radius: 1.4 },
+  boss: { name: '심연의 대장장이', hp: 60000, atk: 160, gold: 15000, drop: 1, rMin: 0, rMax: 0, count: 1, respawn: 600, radius: 3 },
 };
 export const ZONES = [
   { r: 29, name: '콜로세움 · 결투장 · 보스' },
@@ -270,7 +270,7 @@ export const ROOM = { w: 4, d: 3.5, throwFrom: { x: -3.6, z: 0 } };
 
 export function newPlayer(id, name) {
   return {
-    id, name, gold: 1000, debt: 0, strikes: 0, quota: START_QUOTA, round: 1,
+    id, name, gold: 500, debt: 0, strikes: 0, quota: START_QUOTA, round: 1,
     swords: [], su: 0, equip: null, lastDay: 0, hits: 0, divineUntil: 0,
     orb: null, potions: 3, guard: 0, whet: 0, bought: { day: 0, shop: [], reaper: [] },
     dex: {}, kills: 0, deaths: 0, slot: -1, pvp: { points: 0, kills: 0, deaths: 0 },

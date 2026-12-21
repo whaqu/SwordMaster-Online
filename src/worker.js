@@ -319,7 +319,7 @@ export class Island extends DurableObject {
       this.income(p, reward);
       Object.assign(res, { clear: true, reward, round: p.round });
       p.round++;
-      p.quota = Math.round((p.quota * 1.6) / 100) * 100;
+      p.quota = Math.round(Math.max(p.quota * 1.6, value * 1.2) / 100) * 100; // 다음 요구 가치는 이번 상납보다 커짐 → 큰 차익은 한 번뿐
     } else {
       p.strikes++;
       Object.assign(res, { fail: true, short: p.quota - value });
